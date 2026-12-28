@@ -1,0 +1,264 @@
+global using System.IO;
+using System.Net;
+using System.Runtime.InteropServices;
+using Microsoft.Win32;
+using W = System.Windows;
+using Media = System.Windows.Media;
+using Ui = System.Windows.Controls;
+
+namespace WindowRelay;
+
+internal enum ScreenStep { Connect, Options, Pairing, Verify, Waiting, Choose, Receive, Share, View }
+
+internal sealed record WindowRow(WindowKey Key, string Title)
+{
+    public string Glyph => Key.App == "code" ? "\uE943" : "\uE774";
+    public string App => Key.App == "code" ? "Visual Studio Code" : "Google Chrome";
+    public string DisplayTitle
+    {
+        get
+        {
+            foreach (var separator in new[] { " – ", " - ", " — " })
+                if (Title.EndsWith(separator + App, StringComparison.OrdinalIgnoreCase) && Title.Length > App.Length + separator.Length)
+                    return Title[..^(App.Length + separator.Length)];
+            return Title;
+        }
+    }
+    public override string ToString() => App + " — " + DisplayTitle;
+}
+
+public partial class PanelView : Ui.UserControl
+{
+    internal ScreenStep Step { get; private set; }
+    internal bool Hosting => Host.IsChecked == true;
+    internal bool Only => Receive.IsChecked == true;
+    internal bool AllowInput => Input.IsChecked == true && !Only;
+    internal Edge Side => LeftEdge.IsChecked == true ? Edge.Left : Edge.Right;
+    internal string RemoteIp = "";
+    internal string LocalAddress = "";
+    internal event Action? Next, Cancel, OpenSettings, PickAddress, Reload;
+    internal static bool IsDark => !W.SystemParameters.HighContrast &&
+        Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+            "AppsUseLightTheme", 1) is 0;
+
+    public PanelView()
+    {
+        InitializeComponent();
+        Theme(IsDark);
+        Primary.Click += (_, _) => Next?.Invoke();
+        Secondary.Click += (_, _) => Cancel?.Invoke();
+        Back.Click += (_, _) => Cancel?.Invoke();
+        Settings.Click += (_, _) => OpenSettings?.Invoke();
+        Address.Click += (_, _) => PickAddress?.Invoke();
+        Refresh.Click += (_, _) => Reload?.Invoke();
+        Copy.Click += (_, _) => CopyAddress();
+        CopyPending.Click += (_, _) => CopyAddress();
+        Host.Checked += (_, _) => Role();
+        Join.Checked += (_, _) => Role();
+        Receive.Checked += (_, _) => Permissions();
+        Receive.Unchecked += (_, _) => Permissions();
+        Peer.TextChanged += (_, _) =>
+        {
+            Show(Placeholder, Peer.Text.Length == 0);
+            AddressFeedback("");
+            if (Step == ScreenStep.Connect) Feedback("");
+        };
+        Choices.SelectionChanged += (_, _) => { if (Step == ScreenStep.Choose) Primary.IsEnabled = Choices.SelectedItem != null; };
+        Choices.MouseDoubleClick += (_, e) =>
+        {
+            if (Step == ScreenStep.Choose && e.OriginalSource is W.DependencyObject target &&
+                Ui.ItemsControl.ContainerFromElement(Choices, target) is Ui.ListBoxItem)
+                Next?.Invoke();
+        };
+        Permissions();
+        Present(ScreenStep.Connect);
+    }
+
+    internal void Theme(bool dark)
+    {
+        bool high = W.SystemParameters.HighContrast;
+        void Set(string name, string light, string night, Media.Color contrast)
+        {
+            var brush = new Media.SolidColorBrush(high ? contrast : (Media.Color)Media.ColorConverter.ConvertFromString(dark ? night : light));
+            brush.Freeze(); Resources[name] = brush;
+        }
+        var paper = W.SystemColors.WindowColor;
+        var ink = W.SystemColors.WindowTextColor;
+        Set("Paper", "#F7F8FA", "#202124", paper);
+        Set("Footer", "#F0F2F5", "#1B1C1F", paper);
+        Set("Panel", "#FFFFFF", "#2B2C30", paper);
+        Set("Ink", "#171B24", "#F5F6F8", ink);
+        Set("Secondary", "#525C6C", "#BBC1CC", ink);
+        Set("Track", "#E6E9EF", "#16171A", paper);
+        Set("Selected", "#FFFFFF", "#393B41", W.SystemColors.ControlColor);
+        Set("Outline", "#CBD0D9", "#52545C", ink);
+        Set("SwitchOutline", "#808895", "#9498A1", ink);
+        Set("Rule", "#DDE1E8", "#3E4046", ink);
+        Set("Hover", "#0C122039", "#10FFFFFF", Media.Colors.Transparent);
+        Set("Highlight", "#EAF2FF", "#253851", paper);
+        Set("Accent", "#145DC9", "#89BDFF", W.SystemColors.HighlightColor);
+        Set("OnAccent", "#FFFFFF", "#071E35", W.SystemColors.HighlightTextColor);
+        Set("Good", "#15764B", "#63D59E", ink);
+        Set("Error", "#AE2538", "#FFA5A9", ink);
+    }
+    static void Show(W.UIElement e, bool show) => e.Visibility = show ? W.Visibility.Visible : W.Visibility.Collapsed;
+    void Permissions()
+    {
+        if (Only) Input.IsChecked = false;
+        Input.IsEnabled = !Only;
+        InputHint.Text = Only ? "Unavailable in receive-only mode." : "Let the other PC click and type in your shared window.";
+    }
+    internal void SetAddress(string address, string adapter)
+    {
+        LocalAddress = address;
+        LocalIp.Text = address == "" ? "Find a network" : address;
+        Adapter.Text = adapter;
+        Copy.IsEnabled = address != "";
+        if (Step == ScreenStep.Connect) Role();
+    }
+    int copyVersion;
+    async void CopyAddress()
+    {
+        try
+        {
+            W.Clipboard.SetText(LocalAddress);
+            int version = ++copyVersion;
+            CopyText.Text = "Copied"; CopyPending.Content = "Copied";
+            await Task.Delay(1700);
+            if (version == copyVersion) { CopyText.Text = "Copy"; CopyPending.Content = "Copy address"; }
+        }
+        catch (COMException) { Feedback("Clipboard is busy. Type the address on the other PC.", true); }
+    }
+    void Role()
+    {
+        AddressFeedback("");
+        Show(Local, Hosting); Show(Remote, !Hosting);
+        Hint.Text = Hosting ? "Start a session here, then join from the other PC." : "Use the address shown in Window Relay on the host PC.";
+        Primary.Content = Hosting ? "Host session" : "Join session";
+        Primary.IsEnabled = !Hosting || LocalAddress != "";
+        Feedback(Hosting && LocalAddress == "" ? "Connect to your private network, then choose Find a network." : "", true);
+    }
+    internal void AddressFeedback(string text)
+    {
+        AddressError.Text = text;
+        Show(AddressError, text != "");
+        if (text == "") return;
+        Peer.Focus();
+        Peer.SelectAll();
+        AddressError.Dispatcher.BeginInvoke(() => AddressError.BringIntoView());
+    }
+    internal void Feedback(string text, bool error = false)
+    {
+        Notice.Text = text;
+        Notice.SetResourceReference(ForegroundProperty, error ? "Error" : "Secondary");
+        Show(Notice, text != "");
+        if (error && text != "") Notice.Dispatcher.BeginInvoke(() => Notice.BringIntoView());
+    }
+    internal void UpdateChoices(List<WindowRow> rows)
+    {
+        var last = (Choices.SelectedItem as WindowRow)?.Key;
+        Choices.ItemsSource = rows;
+        // Refresh must never substitute a different window for the user's selection.
+        Choices.SelectedItem = rows.FirstOrDefault(x => x.Key == last);
+        Show(Choices, rows.Count != 0); Show(Empty, rows.Count == 0);
+        Show(DragHelp, rows.Count != 0);
+        string apps = (Chrome.IsChecked, Code.IsChecked) switch
+        {
+            (true, true) => "Chrome or VS Code",
+            (true, _) => "Chrome",
+            (_, true) => "VS Code",
+            _ => ""
+        };
+        Empty.Text = apps == "" ? "Both apps are blocked. Disconnect and enable one in Settings." :
+            $"Open a {apps} window or restore it to its normal size, then select Refresh.";
+        if (Step == ScreenStep.Choose) Primary.IsEnabled = Choices.SelectedItem != null;
+    }
+    internal void Codes(string pair)
+    {
+        var lines = pair.Split('\n');
+        static string Groups(string s) => string.Join(" ", s.Chunk(4).Select(chars => new string(chars)));
+        HostCode.Text = Groups(lines[0]);
+        JoinCode.Text = Groups(lines[1]);
+    }
+    internal void Present(ScreenStep step, string? app = null, bool starting = false)
+    {
+        Step = step;
+        Scroll.ScrollToHome();
+        Feedback("");
+        Show(Settings, step == ScreenStep.Connect);
+        Show(Back, step == ScreenStep.Options);
+        Show(ConnectPage, step == ScreenStep.Connect);
+        Show(Preferences, step == ScreenStep.Options);
+        Show(Pending, step is ScreenStep.Pairing or ScreenStep.Waiting);
+        Show(Verify, step == ScreenStep.Verify);
+        Show(Connected, step == ScreenStep.Choose);
+        Show(Live, step is ScreenStep.Receive or ScreenStep.Share or ScreenStep.View);
+        bool active = step is ScreenStep.Choose or ScreenStep.Receive or ScreenStep.Share or ScreenStep.View;
+        bool busy = step is ScreenStep.Pairing or ScreenStep.Waiting;
+        Show(Route, busy || Live.Visibility == W.Visibility.Visible);
+        if (Route.Visibility == W.Visibility.Visible)
+        {
+            bool sending = step == ScreenStep.Share;
+            bool peerOnRight = Side == Edge.Right;
+            Ui.Grid.SetColumn(HerePC, peerOnRight ? 0 : 2);
+            Ui.Grid.SetColumn(TherePC, peerOnRight ? 2 : 0);
+            Direction.Text = busy ? "\uE895" : sending == peerOnRight ? "\uE72A" : "\uE72B";
+            OtherPC.Text = busy ? "Other PC" : RemoteIp;
+            Show(HereWindow, step == ScreenStep.View);
+            Show(ThereWindow, sending && !starting);
+            HereScreen.SetResourceReference(Ui.Border.BackgroundProperty, !busy && !sending ? "Highlight" : "Track");
+            ThereScreen.SetResourceReference(Ui.Border.BackgroundProperty, sending ? "Highlight" : "Track");
+        }
+        Primary.IsEnabled = true;
+        Show(Secondary, step is ScreenStep.Verify or ScreenStep.Choose or ScreenStep.View or ScreenStep.Share);
+        Secondary.Content = step == ScreenStep.Verify ? "Decline" : "Disconnect";
+        Status.Text = active ? "Connected" : step == ScreenStep.Verify ? "Verify both PCs" : busy ? "Pairing" : "Not connected";
+        Dot.SetResourceReference(W.Shapes.Shape.FillProperty, active ? "Good" : busy || step == ScreenStep.Verify ? "Accent" : "Secondary");
+        Primary.Style = (W.Style)FindResource(busy || step == ScreenStep.Receive ? typeof(Ui.Button) : "Primary");
+        switch (step)
+        {
+            case ScreenStep.Connect:
+                Heading.Text = "Connect PCs"; Role(); break;
+            case ScreenStep.Options:
+                Heading.Text = "Settings";
+                Hint.Text = "Choose which windows this PC can send and receive.";
+                Primary.Content = "Done"; break;
+            case ScreenStep.Pairing:
+            case ScreenStep.Waiting:
+                bool verifying = step == ScreenStep.Waiting;
+                Heading.Text = verifying ? "Waiting for approval" : Hosting ? "Waiting for the other PC" : "Connecting…";
+                Hint.Text = verifying ? "Confirm the matching codes on the other PC." : Hosting ?
+                    "Choose Join on the other PC and enter the address below." : "Keep both PCs on the same private network.";
+                PairLabel.Text = "Host address";
+                PairAddress.Text = Hosting ? LocalAddress : Peer.Text.Trim();
+                Show(CopyPending, Hosting && !verifying);
+                PairHelp.Text = verifying ? "If the codes differ, cancel and start again." : "Both PCs will show a pair of codes when they connect.";
+                Primary.Content = "Cancel"; break;
+            case ScreenStep.Verify:
+                Heading.Text = "Verify both PCs";
+                Hint.Text = "Compare both rows on the two screens. If any group differs, decline the connection.";
+                Permission.Text = Only ? "This PC will only receive windows." : AllowInput ?
+                    "The other PC can click and type in your shared window, including a VS Code terminal." : "The other PC can view your shared window. Remote control is off.";
+                Primary.Content = "Codes match";
+                Secondary.Focus();
+                break;
+            case ScreenStep.Choose:
+                Heading.Text = "Share a window";
+                Hint.Text = AllowInput ? $"The PC at {RemoteIp} can click and type in the shared window." :
+                    $"The PC at {RemoteIp} has view-only access.";
+                DragHelp.Text = $"Or drag a title bar to the {Side.ToString().ToLowerInvariant()} edge. Release on the green strip before the pointer crosses to the other PC.";
+                Primary.Content = "Share window"; Primary.IsEnabled = Choices.SelectedItem != null; break;
+            default:
+                bool sending = step == ScreenStep.Share;
+                Heading.Text = step == ScreenStep.Receive ? "Ready to receive" : sending ? "Sharing a window" : "Viewing a window";
+                Hint.Text = step == ScreenStep.Receive ? "This PC’s own windows stay private." : sending ?
+                    "The app keeps running on this PC." : "The app keeps running on the other PC.";
+                LiveName.Text = step == ScreenStep.Receive ? "On the other PC" : app ?? "Remote window";
+                LiveDetail.Text = step == ScreenStep.Receive ? "Select an available window, then choose Share window." :
+                    sending ? (starting ? "Waiting for the first frame…" : AllowInput ? "The other PC can click and type in this window." : "The other PC can view this window.") :
+                    "Close the viewer to return the window to the other PC.";
+                Primary.Content = step == ScreenStep.Receive ? "Disconnect" : "Return window"; break;
+        }
+        if (IsLoaded && step == ScreenStep.Options) Back.Focus();
+    }
+}

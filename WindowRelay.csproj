@@ -11,7 +11,4 @@
     <Description>Single-window companion for Mouse Without Borders</Description>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
-  <ItemGroup>
-    <Using Include="System.IO" />
-  </ItemGroup>
 </Project>
