@@ -1,0 +1,256 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Drawing.Imaging;
+
+namespace WindowRelay;
+
+// Runs only on explicit --self-test. No user windows or desktop pixels are read.
+internal static class SelfTest
+{
+    static readonly List<string> report = [];
+    static void Check(bool condition, string label)
+    {
+        if (!condition) throw new InvalidOperationException("Failed: " + label);
+        report.Add("PASS  " + label);
+    }
+    public static int Run(string resultPath)
+    {
+        int exit = 0;
+        var context = new ApplicationContext();
+        var start = new System.Windows.Forms.Timer { Interval = 20 };
+        start.Tick += async (_, _) =>
+        {
+            start.Stop();
+            try
+            {
+                await Tests();
+                using var form = new Dashboard(true) { StartPosition = FormStartPosition.Manual, Location = new Point(-20000, -20000), ShowInTaskbar = false };
+                form.Show();
+                await Task.Delay(140);
+                Check(form.View.ActualWidth > 300 && form.View.ActualHeight > 300, "Dashboard hosted in native window");
+                TestPanel(form, resultPath);
+                await DashboardPairing(form);
+            }
+            catch (Exception e) { report.Add(e.ToString()); exit = 1; }
+            finally { File.WriteAllLines(resultPath, report); context.ExitThread(); }
+        };
+        start.Start();
+        Application.Run(context);
+        return exit;
+    }
+    static void Press(System.Windows.Controls.Button b)
+    {
+        if (!b.IsEnabled || !b.IsVisible) throw new InvalidOperationException("Button unavailable: " + b.Name);
+        b.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+    }
+    static async Task DashboardPairing(Dashboard form)
+    {
+        using var other = new Dashboard(true) { StartPosition = FormStartPosition.Manual, Location = new Point(-20000, -20000), ShowInTaskbar = false };
+        other.Show();
+        var a = form.View;
+        var b = other.View;
+        void PressKey(System.Windows.UIElement element, System.Windows.Input.Key key)
+        {
+            var evt = new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice,
+                System.Windows.PresentationSource.FromVisual(element), Environment.TickCount, key)
+            { RoutedEvent = System.Windows.Input.Keyboard.PreviewKeyDownEvent };
+            element.RaiseEvent(evt);
+        }
+        PressKey(a.Host, System.Windows.Input.Key.Right);
+        Check(!a.Hosting, "Keyboard picks Join with the right arrow");
+        PressKey(a.Join, System.Windows.Input.Key.Left);
+        Check(a.Hosting, "Keyboard returns to Host with the left arrow");
+        Press(a.Settings);
+        Check(a.Step == ScreenStep.Options, "Open settings from host screen");
+        PressKey(a.Back, System.Windows.Input.Key.Escape);
+        Check(a.Step == ScreenStep.Connect, "Escape closes settings");
+        Press(a.Settings);
+        Press(a.Back);
+        Check(a.Step == ScreenStep.Connect, "Back restores connection controls");
+        a.Receive.IsChecked = true;
+        b.Join.IsChecked = true;
+        b.Receive.IsChecked = true;
+        b.Peer.Text = "127.0.0.1";
+        Press(b.Primary);
+        Check(b.Step == ScreenStep.Connect && b.AddressError.IsVisible && b.AddressError.Text.Contains("IPv4"), "Inline feedback for invalid address");
+        b.Peer.Text = "";
+        Check(!b.AddressError.IsVisible, "Address feedback clears on edit");
+        Press(b.Primary);
+        Check(b.AddressError.IsVisible && b.AddressError.Text.Contains("Enter"), "Missing address has specific guidance");
+        b.Peer.Text = "127.0.0.1";
+        var probe = new TcpListener(IPAddress.Loopback, 0);
+        probe.Start();
+        int port = ((IPEndPoint)probe.LocalEndpoint).Port;
+        probe.Stop();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task hosting = form.RunTestPeer(true, port, ready);
+        await ready.Task.WaitAsync(timeout.Token);
+        Task joining = other.RunTestPeer(false, port);
+        async Task Until(ScreenStep step)
+        {
+            while (a.Step != step || b.Step != step)
+            {
+                if (hosting.IsCompleted || joining.IsCompleted)
+                    throw new Exception("Unexpected pairing end. " + a.Notice.Text + " " + b.Notice.Text);
+                await Task.Delay(30, timeout.Token);
+            }
+        }
+        await Until(ScreenStep.Verify);
+        Check(a.HostCode.Text.Length == 29 && a.HostCode.Text == b.HostCode.Text &&
+              a.JoinCode.Text == b.JoinCode.Text && a.JoinCode.Text != a.HostCode.Text, "Both dashboards display matching TLS fingerprints");
+        Press(a.Primary);
+        Check(a.Step == ScreenStep.Waiting && b.Step == ScreenStep.Verify, "Peer must independently approve");
+        Press(b.Primary);
+        await Until(ScreenStep.Receive);
+        Check(a.Status.Text == "Connected" && b.Status.Text == "Connected", "Two receive-only dashboards connect");
+        Press(b.Primary);
+        await Task.WhenAll(hosting, joining).WaitAsync(timeout.Token);
+        Check(a.Step == ScreenStep.Connect && b.Step == ScreenStep.Connect && a.HostCode.Text == "" &&
+              !a.AllowInput && !b.AllowInput, "Disconnect clears the session and returns both dashboards");
+    }
+
+    static void TestPanel(Dashboard form, string resultPath)
+    {
+        // Use a detached WPF visual for simulated widths so ElementHost cannot
+        // force its actual monitor size back onto the render target.
+        var panel = new PanelView();
+        panel.SetAddress("192.168.1.24", "Ethernet");
+        string prefix = Path.ChangeExtension(resultPath, null)!;
+        panel.Theme(true);
+        panel.Render(prefix + ".png", 1);
+        panel.Join.IsChecked = true;
+        Check(panel.Primary.Content.ToString() == "Join session" && panel.Remote.Visibility == System.Windows.Visibility.Visible && panel.Local.Visibility == System.Windows.Visibility.Collapsed, "Join tab and action");
+        panel.Input.IsChecked = true;
+        panel.Receive.IsChecked = true;
+        Check(!panel.AllowInput && !panel.Input.IsEnabled, "Receive only clears remote control");
+        panel.Theme(false);
+        panel.Render(prefix + "-join.png", 1.25);
+        form.LoadPrefs(new Dashboard.Prefs("", "Code.exe,other.exe", 1, true, false));
+        Check(form.View.Chrome.IsChecked == true && form.View.Code.IsChecked == false && form.View.Side == Edge.Left &&
+            form.Blocked().Contains("other.exe"), "Previous block list and edge migrated");
+        panel.Receive.IsChecked = false;
+        panel.Code.IsChecked = false;
+        panel.LeftEdge.IsChecked = true;
+        panel.Host.IsChecked = true;
+        panel.Present(ScreenStep.Options);
+        panel.Render(prefix + "-options.png", 1);
+        panel.Present(ScreenStep.Pairing);
+        panel.Render(prefix + "-pending.png", 1);
+        panel.Codes("0123456789ABCDEF01234567\nABCDEF0123456789ABCDEF01");
+        panel.Present(ScreenStep.Verify);
+        Check(panel.HostCode.Text == "0123 4567 89AB CDEF 0123 4567" && panel.JoinCode.Text == "ABCD EF01 2345 6789 ABCD EF01", "Full comparison codes grouped, no truncation");
+        panel.Theme(true);
+        panel.Render(prefix + "-verify.png", 1.5, 438, 480);
+        Check(panel.HostCode.ActualWidth >= 300 && panel.JoinCode.ActualWidth >= 300 &&
+              panel.Primary.TranslatePoint(new(0, 0), panel).Y + panel.Primary.ActualHeight <= 480 &&
+              panel.Secondary.TranslatePoint(new(0, 0), panel).X > 0 && Math.Abs(panel.ActualWidth - 438) < 1,
+              "Verification codes and controls fit the compact layout");
+        panel.RemoteIp = "192.168.1.25";
+        panel.Present(ScreenStep.Choose);
+        panel.UpdateChoices([]);
+        Check(!panel.Primary.IsEnabled && panel.Empty.Visibility == System.Windows.Visibility.Visible, "No eligible windows state");
+        Check(panel.Empty.Text.Contains("Chrome") && !panel.Empty.Text.Contains("VS Code"), "Empty picker suggests only allowed apps");
+        panel.Code.IsChecked = true;
+        var chrome = new WindowRow(new(1, 1, "chrome"), "Design reference – Google Chrome");
+        var code = new WindowRow(new(2, 2, "code"), "README.md – Window Relay – Visual Studio Code");
+        panel.UpdateChoices([chrome, code]);
+        Check(!panel.Primary.IsEnabled && panel.Choices.SelectedIndex == -1, "Sharing requires an explicit selection");
+        panel.Choices.SelectedIndex = 0;
+        panel.UpdateChoices([code, chrome]);
+        Check(panel.Primary.IsEnabled && panel.Choices.SelectedIndex == 1, "Refresh keeps the selected window after reordering");
+        panel.UpdateChoices([code]);
+        Check(!panel.Primary.IsEnabled && panel.Choices.SelectedIndex == -1, "Refresh does not substitute another window");
+        panel.UpdateChoices([chrome, code]);
+        panel.Choices.SelectedIndex = 0;
+        panel.Render(prefix + "-choose.png", 1);
+        panel.Present(ScreenStep.Share, "Google Chrome");
+        panel.Render(prefix + "-sharing.png", 1);
+        Check(panel.Primary.Content.ToString() == "Return window" && panel.Connected.Visibility == System.Windows.Visibility.Collapsed, "Return action replaces sharing controls");
+        panel.Render(prefix + "-large.png", 2);
+        Check(System.Windows.Controls.Grid.GetColumn(panel.TherePC) == 0 && panel.Direction.Text == "\uE72B" &&
+              panel.ThereWindow.Visibility == System.Windows.Visibility.Visible, "Diagram sends to the configured left edge");
+        panel.Present(ScreenStep.View, "Google Chrome");
+        Check(panel.Direction.Text == "\uE72A" && panel.HereWindow.Visibility == System.Windows.Visibility.Visible,
+            "Diagram reverses for a received window");
+        panel.RightEdge.IsChecked = true;
+        panel.Present(ScreenStep.Share, "Google Chrome", true);
+        Check(System.Windows.Controls.Grid.GetColumn(panel.TherePC) == 2 && panel.Direction.Text == "\uE72A" &&
+              panel.ThereWindow.Visibility == System.Windows.Visibility.Collapsed, "Right-edge diagram waits for first frame");
+        Check(!Dashboard.TryAddress("127.0.0.1", out _) && !Dashboard.TryAddress("192.168.1", out _) &&
+            Dashboard.TryAddress("192.168.1.24", out _), "Host address validation");
+    }
+    static async Task Tests()
+    {
+        Check(Windows.Allowed("chrome", []) && Windows.Allowed("code", []), "Chrome and VS Code allowed");
+        Check(!Windows.Allowed("chrome", ["CHROME.Exe"]) && !Windows.Allowed("code", ["code"]), "Block list takes precedence");
+        Check(!Windows.Allowed("valorant", []) && !Windows.Allowed("cs2", []) && !Windows.Allowed("r5apex", []) &&
+            !Windows.Allowed("random", []), "Games and unknown apps rejected");
+        var r = new Rectangle(-1920, -100, 1920, 1080);
+        Check(Windows.Covers(r, r) && Windows.Covers(Rectangle.Inflate(r, 8, 8), r) &&
+            !Windows.Covers(new Rectangle(-1900, 0, 800, 800), r), "Fullscreen and overscan on secondary display");
+        Check(Windows.AtEdge(Edge.Left, r, new Point(-1911, 100)) && !Windows.AtEdge(Edge.Right, r, new Point(-1911, 100))
+            && !Windows.AtEdge(Edge.Left, r, new Point(-1911, -90)), "Edge bands exclude corners");
+        Check(!Link.Local(IPAddress.Parse("1.1.1.1")) && Link.Local(IPAddress.Parse("192.168.0.2")), "Private IPv4 scope");
+        Check(!ActionData.Navigation((int)Keys.LWin) && !ActionData.Navigation((int)Keys.F4), "Limited keys");
+        Check(!Viewer.ValidFrame([255, 216, 255, 192, 0, 8, 8, 0, 10, 255, 255, 0]) &&
+            !Viewer.ValidFrame([255, 216, 255, 192, 0, 8]), "Oversized and incomplete frame headers rejected");
+        var probe = new TcpListener(IPAddress.Loopback, 0);
+        probe.Start();
+        int port = ((IPEndPoint)probe.LocalEndpoint).Port;
+        probe.Stop();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(18));
+        string? a = null, b = null;
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var t = Link.Pair(true, IPAddress.Loopback, s => { a = s; return Task.FromResult(true); }, timeout.Token, ready, port);
+        await ready.Task.WaitAsync(timeout.Token);
+        var u = Link.Pair(false, IPAddress.Loopback, s => { b = s; return Task.FromResult(true); }, timeout.Token, null, port);
+        await Task.WhenAll(t, u);
+        using var left = t.Result;
+        using var right = u.Result;
+        Check(a != null && a == b && a.Split('\n')[0] != a.Split('\n')[1], "Mutual TLS with identical pairing display");
+        Guid id = Guid.NewGuid();
+        var input = new ActionData(ActionCode.LeftDown, 12542, 5791);
+        await right.Send(Kind.Input, id, input.Pack());
+        var p = await left.Read();
+        Check(p.Id == id && p.Type == Kind.Input && input == ActionData.Read(p.Data), "Return input packet");
+        using var sample = new SampleWindow();
+        sample.Show();
+        await Task.Delay(180);
+        Check(Windows.Bounds(sample.Handle).Width > 100, "Synthetic test window created");
+        Check(Windows.Identify(sample.Handle, []) == null, "Non-browser test process rejected");
+        var first = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using (var capture = new Capture(sample.Handle, () => true, bytes => { first.TrySetResult(bytes); return Task.CompletedTask; },
+            msg => first.TrySetException(new Exception(msg))))
+        {
+            sample.Invalidate();
+            var bytes = await first.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await left.Send(Kind.Frame, id, bytes);
+            var msg = await right.Read();
+            Check(msg.Type == Kind.Frame && msg.Id == id && bytes.SequenceEqual(msg.Data), "One-window GPU capture and TLS frame");
+            using var img = new Bitmap(new MemoryStream(msg.Data));
+            var color = img.GetPixel(img.Width / 2, img.Height / 2);
+            Check(color.G > 120 && color.B > 110 && color.R < 90, "Captured test pixels");
+            using var viewer = new Viewer("Test", false, _ => throw new Exception());
+            viewer.Display(msg.Data);
+            Check(viewer.ClientSize.Width > 100, "Viewer decode");
+        }
+        sample.Close();
+        await left.Send(Kind.End, id);
+        Check((await right.Read()).Type == Kind.End, "Return window packet");
+        left.Dispose();
+        try { await right.Read(); throw new Exception("Unexpected data"); }
+        catch (IOException) { Check(true, "Disconnect detection"); }
+    }
+    sealed class SampleWindow : Form
+    {
+        protected override bool ShowWithoutActivation => true;
+        public SampleWindow()
+        {
+            StartPosition = FormStartPosition.Manual;
+            ShowInTaskbar = false; Text = "Window Relay capture test";
+            Bounds = new Rectangle(10, 10, 350, 170);
+            BackColor = Color.FromArgb(35, 175, 160);
+        }
+    }
+}
