@@ -1,0 +1,233 @@
+namespace WindowRelay;
+
+internal sealed class Relay
+{
+    readonly Control ui;
+    readonly Action<string> status;
+    readonly Link link;
+    readonly Edge edge;
+    readonly string[] denied;
+    readonly bool control;
+    readonly bool park;
+    readonly bool receiveOnly;
+    readonly System.Windows.Forms.Timer watch = new() { Interval = 25 };
+    Viewer? viewer;
+    WindowKey? source;
+    Capture? capture;
+    Guid tx, rx;
+    Rectangle original;
+    bool parked, disposed;
+    long started, heartbeat;
+    nint drag, ready;
+    Point start;
+    Rectangle initial;
+    bool changedSize;
+    long lastDrag;
+    nint viewerMove;
+    readonly EdgeCue cue = new();
+    bool canMove;
+    public bool Sharing => source != null;
+    public bool Viewing => viewer != null;
+    public string? ViewedApp => viewer?.AppName;
+    public string? SharedApp => source?.App switch { "code" => "Visual Studio Code", "chrome" => "Google Chrome", _ => null };
+    public bool AwaitingFrame => started != 0;
+    public Relay(Control ui, Link link, Edge edge, string[] denied, bool control, bool park, Action<string> status, bool receiveOnly = false)
+    {
+        this.ui = ui; this.link = link; this.edge = edge; this.denied = denied;
+        this.control = control; this.park = park; this.status = status;
+        this.receiveOnly = receiveOnly;
+        if (receiveOnly) watch.Interval = 1000;
+        watch.Tick += Tick;
+    }
+
+    public async Task Listen(CancellationToken ct)
+    {
+        using var reg = ct.Register(link.Dispose);
+        watch.Start();
+        try
+        {
+            while (link.Alive)
+            {
+                var p = await link.Read();
+                switch (p.Type)
+                {
+                    case Kind.Start:
+                        if (p.Id == Guid.Empty || (p.Data[0] & 0xfe) is not (0 or 2)) throw new InvalidDataException();
+                        if (viewer != null || source != null) { await link.Send(Kind.End, p.Id); break; }
+                        if (!Windows.Allowed((p.Data[0] & 2) == 0 ? "chrome" : "code", denied))
+                        {
+                            status("Blocked an incoming window.");
+                            await link.Send(Kind.End, p.Id);
+                            break;
+                        }
+                        rx = p.Id;
+                        viewer = new Viewer((p.Data[0] & 2) == 0 ? "Chrome" : "VS Code", (p.Data[0] & 1) != 0,
+                            a => { if (rx != Guid.Empty) _ = link.Send(Kind.Input, rx, a.Pack()); });
+                        viewer.FormClosed += (_, _) => ReturnViewer();
+                        status("Incoming window. Close it to return.");
+                        break;
+                    case Kind.Frame when p.Id == rx && viewer != null:
+                        viewer.Display(p.Data);
+                        if (!viewer.Visible)
+                        {
+                            viewer.Show();
+                            await link.Send(Kind.Shown, rx);
+                        }
+                        break;
+                    case Kind.Shown when p.Id == tx && source != null:
+                        if (started == 0) break;
+                        started = 0;
+                        if (!Windows.Eligible(source)) { Recall("Stopped by window rules."); break; }
+                        if (park)
+                        {
+                            var desktop = SystemInformation.VirtualScreen;
+                            parked = Windows.Move(source.Handle, new Point(desktop.Right - 2, original.Top));
+                            if (!parked) { Recall("Could not park the original."); break; }
+                        }
+                        status("Sharing " + source.App + ". Use Return window to bring it back.");
+                        break;
+                    case Kind.End:
+                        if (p.Id == tx && source != null) Recall("Window returned.", false);
+                        if (p.Id == rx && viewer != null) ReturnViewer(false);
+                        break;
+                    case Kind.Input when source != null && p.Id == tx && control && started == 0:
+                        ActionData.Read(p.Data).Deliver(source);
+                        break;
+                }
+            }
+        }
+        finally { Close(); }
+    }
+
+    // A gesture ends inside a narrow band BEFORE the MWB boundary. No global input interception.
+    void Tick(object? sender, EventArgs args)
+    {
+        long now = Environment.TickCount64;
+        if (now - heartbeat >= 2000) { heartbeat = now; _ = link.Send(Kind.Ping, Guid.Empty); }
+        if (receiveOnly) return;
+        if (source != null)
+        {
+            if (!Windows.Eligible(source)) Recall("No longer an eligible window.");
+            else if (started != 0 && now - started > 6500) Recall("Viewer did not acknowledge a frame.");
+            return;
+        }
+        bool moving = Windows.Dragging(out nint w);
+        if (!moving && drag == 0) return;
+        Observe(moving ? w : 0, Cursor.Position, now, Windows.Down(1), Windows.GetForegroundWindow());
+    }
+
+    // Separating OS sampling from gesture state lets tests exercise a complete
+    // handoff without synthesizing mouse movement on the user's desktop.
+    internal void Observe(nint w, Point p, long now, bool held, nint foreground)
+    {
+        if (receiveOnly) return;
+        if (w != 0)
+        {
+            if (drag != w)
+            {
+                drag = w; start = p; initial = Windows.Bounds(w); changedSize = false;
+                viewerMove = viewer is { Visible: true } && viewer.Handle == w ? w : 0;
+                canMove = viewerMove != 0 || (viewer == null && Windows.Identify(w, denied) != null);
+            }
+            if (Windows.Bounds(w).Size != initial.Size) changedSize = true;
+            lastDrag = now;
+            var screen = Screen.FromPoint(p).Bounds;
+            int dx = edge == Edge.Right ? p.X - start.X : start.X - p.X;
+            ready = canMove && !changedSize && dx >= 16 && Windows.AtEdge(edge, screen, p) ? w : 0;
+            if (ready != 0) cue.Indicate(screen, edge);
+            else if (cue.Visible) cue.Hide();
+            return;
+        }
+        if (drag == 0) return;
+        cue.Hide();
+        nint target = ready;
+        drag = ready = 0;
+        if (target == 0 || held || now - lastDrag > 300 ||
+           !Windows.AtEdge(edge, Screen.FromPoint(p).Bounds, p) || foreground != target) return;
+        if (viewerMove == target && viewer != null) { ReturnViewer(); return; }
+        if (viewer == null) Share(target, initial);
+    }
+
+    public void Share(nint w, Rectangle? restore = null)
+    {
+        if (receiveOnly || source != null || viewer != null || !link.Alive) return;
+        var key = Windows.Identify(w, denied);
+        if (key == null) { status("Only restored, allowed Chrome or VS Code windows can move."); return; }
+        source = key;
+        original = restore ?? Windows.Bounds(w);
+        var id = tx = Guid.NewGuid();
+        started = Environment.TickCount64;
+        status("Waiting for the first frame…");
+        _ = link.Send(Kind.Start, id, [(byte)((key.App == "code" ? 2 : 0) + (control ? 1 : 0))]);
+        try
+        {
+            capture = new Capture(w, () => Windows.Eligible(key), frame => link.Send(Kind.Frame, id, frame),
+                error => { if (ui.IsHandleCreated && !ui.IsDisposed) ui.BeginInvoke((Action)(() => { if (tx == id) Recall(error); })); });
+        }
+        catch (Exception ex) { Recall("Cannot start capture. " + ex.Message); }
+    }
+
+    public void Recall(string message = "Window returned.", bool notify = true)
+    {
+        if (source == null) return;
+        var key = source;
+        var old = tx;
+        source = null; tx = Guid.Empty;
+        if (parked && Windows.Same(key))
+        {
+            var place = original.Location;
+            if (!Screen.AllScreens.Any(s => s.WorkingArea.IntersectsWith(original)))
+                place = Screen.PrimaryScreen!.WorkingArea.Location;
+            Windows.Move(key.Handle, place);
+        }
+        parked = false; started = 0;
+        capture?.Dispose(); capture = null;
+        if (notify) _ = link.Send(Kind.End, old);
+        status(message);
+    }
+    public void ReturnViewer(bool notify = true)
+    {
+        if (viewer == null) return;
+        var v = viewer; viewer = null;
+        var id = rx; rx = Guid.Empty;
+        v.Dispose();
+        if (notify) _ = link.Send(Kind.End, id);
+        status("Window returned.");
+    }
+    public void Close()
+    {
+        if (disposed) return;
+        disposed = true;
+        watch.Stop(); watch.Dispose(); cue.Dispose();
+        Recall("Disconnected.", false); ReturnViewer(false);
+        link.Dispose();
+    }
+}
+
+// A non-activating, click-through target, only shown during an eligible drag.
+internal sealed class EdgeCue : Form
+{
+    public EdgeCue()
+    {
+        BackColor = Color.FromArgb(12, 172, 138);
+        FormBorderStyle = FormBorderStyle.None;
+        StartPosition = FormStartPosition.Manual;
+        TopMost = true; ShowInTaskbar = false; Opacity = .95;
+    }
+    protected override bool ShowWithoutActivation => true;
+    protected override CreateParams CreateParams
+    {
+        get
+        {
+            var cp = base.CreateParams;
+            cp.ExStyle |= 0x08000000 | 0x00000020 | 0x00080000;
+            return cp;
+        }
+    }
+    public void Indicate(Rectangle screen, Edge edge)
+    {
+        var area = new Rectangle(edge == Edge.Right ? screen.Right - 10 : screen.Left, screen.Top + 60, 10, screen.Height - 120);
+        if (Bounds != area) Bounds = area;
+        if (!Visible) Show();
+    }
+}
