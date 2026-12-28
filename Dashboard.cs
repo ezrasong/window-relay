@@ -1,0 +1,333 @@
+using System.Net;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
+using System.Runtime.InteropServices;
+using System.Text.Json;
+using System.Windows.Forms.Integration;
+using Microsoft.Win32;
+using Ui = System.Windows.Controls;
+
+namespace WindowRelay;
+
+internal sealed class Dashboard : Form
+{
+    internal sealed record Prefs(string Peer, string Denied, int Edge, bool Park, bool ReceiveOnly = false, bool Join = false);
+    static readonly string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WindowRelay", "settings.json");
+    internal readonly PanelView View = new();
+    readonly NotifyIcon tray = new();
+    readonly bool preview;
+    readonly List<string> preserved = [];
+    CancellationTokenSource? session;
+    TaskCompletionSource<bool>? confirmation;
+    Relay? relay;
+    bool exiting;
+    [DllImport("dwmapi.dll")]
+    static extern int DwmSetWindowAttribute(nint hwnd, int attribute, ref int value, int size);
+
+    public Dashboard(bool preview = false)
+    {
+        this.preview = preview;
+        AutoScaleMode = AutoScaleMode.Dpi;
+        Text = "Window Relay";
+        StartPosition = FormStartPosition.CenterScreen;
+        Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? SystemIcons.Application;
+        ClientSize = new Size(528, 552);
+        MinimumSize = new Size(440, 424);
+        var host = new ElementHost { Dock = DockStyle.Fill, Child = View };
+        Controls.Add(host);
+        AutoScaleDimensions = new SizeF(96, 96);
+        PerformAutoScale();
+
+        if (preview) View.SetAddress("192.168.1.24", "Ethernet");
+        else
+        {
+            Networks(false);
+            try
+            {
+                if (File.Exists(path) && JsonSerializer.Deserialize<Prefs>(File.ReadAllText(path)) is { } p) LoadPrefs(p);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+            {
+                View.Receive.IsChecked = true;
+                View.Feedback("Couldn’t load settings. Receive only is on. Check allowed apps in Settings before pairing.", true);
+            }
+        }
+        View.Next += Advance;
+        View.Cancel += CancelOrBack;
+        View.OpenSettings += () => View.Present(ScreenStep.Options);
+        View.PickAddress += () => Networks(true);
+        View.Reload += Scan;
+        tray.Text = "Window Relay";
+        tray.Icon = Icon;
+        var menu = tray.ContextMenuStrip = new ContextMenuStrip();
+        menu.Items.Add("Show Window Relay", null, (_, _) => Reveal());
+        var returnItem = menu.Items.Add("Return window", null, (_, _) => Return());
+        var leaveItem = menu.Items.Add("Disconnect", null, (_, _) => Stop());
+        menu.Opening += (_, _) =>
+        {
+            returnItem.Enabled = relay is { Sharing: true } or { Viewing: true };
+            leaveItem.Enabled = session != null;
+        };
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("Exit", null, (_, _) => Close());
+        tray.DoubleClick += (_, _) => Reveal();
+        Resize += (_, _) => { if (WindowState == FormWindowState.Minimized) { tray.Visible = true; Hide(); } };
+        Load += (_, _) =>
+        {
+            ApplyTheme();
+            if (!preview)
+            {
+                SystemEvents.SessionSwitch += SessionChanged;
+                SystemEvents.PowerModeChanged += PowerChanged;
+                SystemEvents.UserPreferenceChanged += ColorsChanged;
+            }
+        };
+    }
+
+    internal void LoadPrefs(Prefs p)
+    {
+        View.Peer.Text = p.Peer ?? "";
+        if (p.Join) View.Join.IsChecked = true;
+        else View.Host.IsChecked = true;
+        if (p.Edge == 1) View.LeftEdge.IsChecked = true;
+        else View.RightEdge.IsChecked = true;
+        View.Park.IsChecked = p.Park;
+        View.Receive.IsChecked = p.ReceiveOnly;
+        var denied = (p.Denied ?? "").Split([',', ';'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        View.Chrome.IsChecked = Windows.Allowed("chrome", denied);
+        View.Code.IsChecked = Windows.Allowed("code", denied);
+        preserved.Clear();
+        preserved.AddRange(denied.Where(n => Windows.Normalize(n) is not ("chrome" or "code")));
+    }
+    internal string[] Blocked()
+    {
+        List<string> banned = [.. preserved];
+        if (View.Chrome.IsChecked != true) banned.Add("chrome.exe");
+        if (View.Code.IsChecked != true) banned.Add("Code.exe");
+        return banned.ToArray();
+    }
+    void Save()
+    {
+        if (preview) return;
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            var p = new Prefs(View.Peer.Text.Trim(), string.Join(",", Blocked()), (int)View.Side,
+                View.Park.IsChecked == true, View.Only, !View.Hosting);
+            File.WriteAllText(path, JsonSerializer.Serialize(p));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        { if (!exiting) View.Feedback("Couldn’t save settings. Changes apply until you close the app.", true); }
+    }
+
+    void ApplyTheme()
+    {
+        bool dark = PanelView.IsDark;
+        View.Theme(dark);
+        int value = dark ? 1 : 0;
+        _ = DwmSetWindowAttribute(Handle, 20, ref value, sizeof(int));
+    }
+    void ColorsChanged(object sender, UserPreferenceChangedEventArgs e)
+    {
+        if (!exiting && IsHandleCreated) BeginInvoke((Action)ApplyTheme);
+    }
+    void SessionChanged(object sender, SessionSwitchEventArgs e)
+    {
+        if (e.Reason is SessionSwitchReason.SessionLock or SessionSwitchReason.ConsoleDisconnect) Stop();
+    }
+    void PowerChanged(object sender, PowerModeChangedEventArgs e)
+    {
+        if (e.Mode == PowerModes.Suspend) Stop();
+    }
+    void Reveal() { Show(); WindowState = FormWindowState.Normal; Activate(); tray.Visible = false; }
+
+    void Networks(bool menu)
+    {
+        try
+        {
+            var adapters = NetworkInterface.GetAllNetworkInterfaces();
+            var addresses = Link.Addresses();
+            if (addresses.Length == 0) { View.SetAddress("", ""); return; }
+            string Name(IPAddress ip) => adapters.FirstOrDefault(n => n.GetIPProperties().UnicastAddresses.Any(a => a.Address.Equals(ip)))?.Name ?? "";
+            if (!addresses.Any(ip => ip.ToString() == View.LocalAddress)) View.SetAddress(addresses[0].ToString(), Name(addresses[0]));
+            if (!menu) return;
+            var options = new Ui.ContextMenu { PlacementTarget = View.Address, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom, MinWidth = View.Address.ActualWidth };
+            foreach (var ip in addresses)
+            {
+                var adapter = Name(ip);
+                var item = new Ui.MenuItem { Header = ip + "    " + adapter.Replace("_", "__"), IsChecked = ip.ToString() == View.LocalAddress };
+                item.Click += (_, _) => View.SetAddress(ip.ToString(), adapter);
+                options.Items.Add(item);
+            }
+            options.IsOpen = true;
+        }
+        catch (NetworkInformationException) { View.SetAddress("", ""); }
+    }
+    void Advance()
+    {
+        switch (View.Step)
+        {
+            case ScreenStep.Connect: Connect(); break;
+            case ScreenStep.Options: CancelOrBack(); break;
+            case ScreenStep.Verify:
+                View.Present(ScreenStep.Waiting);
+                confirmation?.TrySetResult(true);
+                break;
+            case ScreenStep.Choose: SendSelected(); break;
+            case ScreenStep.Share:
+            case ScreenStep.View: Return(); break;
+            default: Stop(); break;
+        }
+    }
+    void CancelOrBack()
+    {
+        if (View.Step == ScreenStep.Options) { View.Present(ScreenStep.Connect); Save(); View.Settings.Focus(); }
+        else Stop();
+    }
+    void Return() { relay?.Recall(); relay?.ReturnViewer(); }
+    void Stop()
+    {
+        confirmation?.TrySetResult(false);
+        session?.Cancel();
+        relay?.Close();
+    }
+
+    [DllImport("user32.dll")] static extern bool EnumWindows(Func<nint, nint, bool> callback, nint data);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(nint w, System.Text.StringBuilder buf, int count);
+    void Scan()
+    {
+        if (View.Only || relay == null) return;
+        var blocked = Blocked();
+        var rows = new List<WindowRow>();
+        EnumWindows((w, _) =>
+        {
+            if (!Windows.IsWindowVisible(w) || Windows.IsIconic(w) || Windows.IsZoomed(w)) return true;
+            if (Windows.Identify(w, blocked) is { } key)
+            {
+                var s = new System.Text.StringBuilder(256);
+                GetWindowText(w, s, s.Capacity);
+                rows.Add(new(key, s.Length == 0 ? "Untitled" : s.ToString()));
+            }
+            return true;
+        }, 0);
+        View.UpdateChoices(rows);
+        View.Feedback("");
+    }
+    void SendSelected()
+    {
+        if (View.Choices.SelectedItem is not WindowRow row) return;
+        if (Windows.Identify(row.Key.Handle, Blocked()) != row.Key)
+        {
+            Scan();
+            View.Feedback("That window is no longer available. Choose another one.", true);
+            return;
+        }
+        relay?.Share(row.Key.Handle);
+    }
+    void UpdateState(string message = "")
+    {
+        if (exiting || relay == null || session?.IsCancellationRequested != false) return;
+        if (relay.Sharing) View.Present(ScreenStep.Share, relay.SharedApp, relay.AwaitingFrame);
+        else if (relay.Viewing) View.Present(ScreenStep.View, relay.ViewedApp);
+        else
+        {
+            View.Present(View.Only ? ScreenStep.Receive : ScreenStep.Choose);
+            Scan();
+            if (message != "") View.Feedback(message, message != "Window returned.");
+        }
+    }
+
+    internal static bool TryAddress(string text, out IPAddress ip)
+    {
+        ip = IPAddress.None;
+        var input = text.Trim();
+        if (!IPAddress.TryParse(input, out var address) || address.ToString() != input ||
+            address.AddressFamily != AddressFamily.InterNetwork || !Link.Local(address) || IPAddress.IsLoopback(address)) return false;
+        ip = address; return true;
+    }
+    async void Connect()
+    {
+        if (session != null) return;
+        bool server = View.Hosting;
+        if (!TryAddress(server ? View.LocalAddress : View.Peer.Text, out var ip))
+        {
+            if (server) View.Feedback("Choose a private network adapter to host a session.", true);
+            else View.AddressFeedback(string.IsNullOrWhiteSpace(View.Peer.Text)
+                ? "Enter the host address to join."
+                : "Use the host’s private IPv4 address, such as 192.168.1.24.");
+            return;
+        }
+        if (View.Chrome.IsChecked != true && View.Code.IsChecked != true)
+        {
+            View.Feedback("Both apps are blocked. Allow at least one app in Settings to connect.", true); return;
+        }
+        if (preview) return;
+        Save();
+        await RunSession(server, ip, Link.Port);
+    }
+    async Task RunSession(bool server, IPAddress ip, int port, TaskCompletionSource? ready = null)
+    {
+        using var cancelSession = new CancellationTokenSource();
+        session = cancelSession;
+        string reason = "The other PC disconnected.";
+        try
+        {
+            View.Present(ScreenStep.Pairing);
+            using var link = await Link.Pair(server, ip, Confirm, cancelSession.Token, ready, port);
+            if (cancelSession.IsCancellationRequested || exiting) return;
+            View.RemoteIp = link.PeerAddress;
+            relay = new Relay(this, link, View.Side, Blocked(), View.AllowInput, View.Park.IsChecked == true, UpdateState, View.Only);
+            UpdateState();
+            await relay.Listen(cancelSession.Token);
+        }
+        catch (Exception ex)
+        {
+            reason = ex switch
+            {
+                OperationCanceledException => "Pairing timed out. Start a new session on both PCs.",
+                SocketException { SocketErrorCode: SocketError.AddressAlreadyInUse } => "Another session is using this address. Close it and try again.",
+                SocketException when !server => "Can’t reach the host. Check the address and make sure it’s waiting for you.",
+                SocketException => "Can’t host on this address. Choose another network adapter and try again.",
+                IOException or ObjectDisposedException when relay != null => "The connection ended. Reconnect to share again.",
+                IOException => "Pairing ended. Start a new session on both PCs.",
+                _ => "Connection failed. " + ex.Message
+            };
+        }
+        finally
+        {
+            relay?.Close(); relay = null; session = null; confirmation = null;
+            if (!exiting)
+            {
+                View.Input.IsChecked = false;
+                View.UpdateChoices([]);
+                View.Codes("\n");
+                View.Present(ScreenStep.Connect);
+                if (!cancelSession.IsCancellationRequested) View.Feedback(reason, true);
+            }
+        }
+    }
+    Task<bool> Confirm(string codes)
+    {
+        if (exiting || session?.IsCancellationRequested != false) return Task.FromResult(false);
+        confirmation = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (!preview) Reveal();
+        View.Codes(codes); View.Present(ScreenStep.Verify);
+        return confirmation.Task;
+    }
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        exiting = true; Stop(); Save();
+        base.OnFormClosing(e);
+    }
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            SystemEvents.SessionSwitch -= SessionChanged;
+            SystemEvents.PowerModeChanged -= PowerChanged;
+            SystemEvents.UserPreferenceChanged -= ColorsChanged;
+            tray.Dispose();
+        }
+        base.Dispose(disposing);
+    }
+}
