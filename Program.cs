@@ -5,9 +5,9 @@ static class Program
     static void Main(string[] args)
     {
         ApplicationConfiguration.Initialize();
-        if (args.Length == 2 && args[0] == "--self-test")
+        if (args.Length == 2 && args[0] is "--self-test" or "--app-test")
         {
-            Environment.ExitCode = SelfTest.Run(args[1]);
+            Environment.ExitCode = SelfTest.Run(args[1], args[0] == "--app-test");
             return;
         }
         Application.Run(new Dashboard());

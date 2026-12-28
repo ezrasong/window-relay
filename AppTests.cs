@@ -1,0 +1,158 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
+
+namespace WindowRelay;
+
+// Optional desktop integration test. Only the two newly started, isolated fixture
+// processes can be targeted. No real browser profile or workspace is opened.
+internal static class AppTests
+{
+    [DllImport("user32.dll")] static extern bool ShowWindowAsync(nint hwnd, int action);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern int GetClassName(nint w, StringBuilder name, int size);
+    public static async Task Run(List<string> log, string baseDir)
+    {
+        foreach (string exe in new[] { @"Google\Chrome\Application\chrome.exe", @"Microsoft VS Code\Code.exe" })
+        {
+            string file = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), exe);
+            if (!File.Exists(file)) throw new FileNotFoundException(file);
+            bool browser = exe.EndsWith("chrome.exe");
+            string dir = Path.Combine(baseDir, "fixture-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            string test = Path.Combine(dir, browser ? "WindowRelay.html" : "WindowRelay.txt");
+            File.WriteAllText(test, browser ? """
+                <!doctype html><title>Window Relay test</title>
+                <style>textarea{position:fixed;inset:0;background:#1681bb;color:white;font:24px system-ui}</style>
+                <textarea autofocus placeholder="Window Relay · local test"></textarea>
+                <script>
+                const t=document.querySelector("textarea");
+                t.onmousedown=()=>t.style.background="#15ae30";
+                t.oninput=()=>t.style.background="#cd3b61";
+                </script>
+                """ : "Window Relay test file. No project loaded.");
+            var info = new ProcessStartInfo(file) { UseShellExecute = false };
+            info.Environment.Remove("ELECTRON_RUN_AS_NODE");
+            info.ArgumentList.Add("--user-data-dir=" + Path.Combine(dir, "profile"));
+            foreach (var arg in browser ? new[]{"--no-first-run","--no-default-browser-check","--disable-background-networking",
+                "--window-size=640,480","--window-position=90,110","--app="+new Uri(test).AbsoluteUri}
+                : new[] { "--extensions-dir=" + Path.Combine(dir, "extensions"), "--disable-extensions", "--new-window", test }) info.ArgumentList.Add(arg);
+            using var p = Process.Start(info)!;
+            try
+            {
+                nint w = 0;
+                for (int i = 0; i < 100; i++)
+                {
+                    await Task.Delay(150);
+                    p.Refresh(); if (p.HasExited) break;
+                    w = p.MainWindowHandle;
+                    if (w != 0 && Windows.IsWindowVisible(w)) break;
+                }
+                await Task.Delay(1000);
+                if (w == 0 || p.HasExited || Windows.GetWindowThreadProcessId(w, out var pid) == 0 || pid != p.Id)
+                    throw new Exception("No isolated window for " + exe);
+                var name = new StringBuilder(128); GetClassName(w, name, 128);
+                if (Windows.IsZoomed(w)) { ShowWindowAsync(w, 9); await Task.Delay(450); }
+                var key = Windows.Identify(w, []) ?? throw new Exception("Excluded " + exe + " / " + name + " / " + Windows.Frame(w));
+                log.Add("PASS  " + key.App + " restored and recognized, " + name);
+                if (Windows.Identify(w, [key.App + ".exe"]) != null) throw new Exception("Blocked EXE");
+                var original = Windows.Bounds(w);
+                var first = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var clicked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var typed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                using (var stream = new Capture(w, () => Windows.Eligible(key), jpg =>
+                {
+                    using var frame = new Bitmap(new MemoryStream(jpg));
+                    Color c = frame.GetPixel(frame.Width / 2, frame.Height / 2);
+                    if (!browser || c.B > 130 && c.R < 80) first.TrySetResult();
+                    if (c.G > 130 && c.B < 90 && c.R < 80) clicked.TrySetResult();
+                    if (c.R > 140 && c.B < 140 && c.G < 100) typed.TrySetResult();
+                    return Task.CompletedTask;
+                }, s => first.TrySetException(new Exception(s))))
+                {
+                    await first.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                    log.Add("PASS  " + key.App + " first frame");
+                    Windows.Move(w, new Point(SystemInformation.VirtualScreen.Right - 2, original.Top));
+                    await Task.Delay(450);
+                    log.Add("INFO  " + key.App + " parked at " + Windows.Bounds(w));
+                    if (browser)
+                    {
+                        new ActionData(ActionCode.LeftDown, 32768, 32768).Deliver(key);
+                        new ActionData(ActionCode.LeftUp, 32768, 32768).Deliver(key);
+                        await Task.WhenAny(clicked.Task, Task.Delay(1300));
+                        new ActionData(ActionCode.Text, Value: 'a').Deliver(key);
+                        await Task.WhenAny(typed.Task, Task.Delay(1300));
+                        log.Add((clicked.Task.IsCompletedSuccessfully ? "PASS" : "FAIL") + "  Chrome parked click update");
+                        log.Add((typed.Task.IsCompletedSuccessfully ? "PASS" : "FAIL") + "  Chrome parked text update");
+                    }
+                }
+                Windows.Move(w, original.Location);
+                await Task.Delay(300);
+                if (Windows.Bounds(w).Location != original.Location) throw new Exception("Restoration failed.");
+                await ExerciseRelay(key, original, log);
+                ShowWindowAsync(w, 3); await Task.Delay(450);
+                if (Windows.Eligible(key)) throw new Exception("Maximized window was accepted.");
+                log.Add("PASS  " + key.App + " restored position, then maximized and rejected");
+            }
+            finally { if (!p.HasExited) p.CloseMainWindow(); }
+        }
+        if (log.Any(x => x.StartsWith("FAIL"))) throw new Exception("Fixture tests failed.");
+    }
+
+    static async Task ExerciseRelay(WindowKey key, Rectangle original, List<string> log)
+    {
+        var probe = new TcpListener(IPAddress.Loopback, 0);
+        probe.Start();
+        int port = ((IPEndPoint)probe.LocalEndpoint).Port;
+        probe.Stop();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var hosting = Link.Pair(true, IPAddress.Loopback, _ => Task.FromResult(true), timeout.Token, ready, port);
+        await ready.Task.WaitAsync(timeout.Token);
+        var joining = Link.Pair(false, IPAddress.Loopback, _ => Task.FromResult(true), timeout.Token, null, port);
+        await Task.WhenAll(hosting, joining);
+        using var a = hosting.Result;
+        using var b = joining.Result;
+        using var ui = new Control();
+        ui.CreateControl();
+        var host = new Relay(ui, a, Edge.Right, [], false, true, s => log.Add("Host: " + s));
+        var join = new Relay(ui, b, Edge.Left, [], false, true, s => log.Add("Peer: " + s), receiveOnly: true);
+        var taskA = host.Listen(timeout.Token);
+        var taskB = join.Listen(timeout.Token);
+        try
+        {
+            var screen = Screen.FromHandle(key.Handle).Bounds;
+            var start = new Point(screen.Left + 100, screen.Top + 120);
+            var end = new Point(screen.Right - 28, screen.Top + 120);
+            join.Share(key.Handle);
+            if (join.Sharing) throw new Exception("Receiver should never send a local window.");
+            log.Add("PASS  " + key.App + " outbound capture blocked on a receive-only PC");
+            host.Observe(key.Handle, start, 10, true, key.Handle);
+            host.Observe(key.Handle, end, 40, true, key.Handle);
+            host.Observe(0, end, 50, false, 0);
+            if (host.Sharing) throw new Exception("Shared on lost focus.");
+            host.Observe(key.Handle, start, 110, true, key.Handle);
+            host.Observe(key.Handle, end, 140, true, key.Handle);
+            host.Observe(0, end, 150, false, key.Handle);
+            if (!host.Sharing) throw new Exception("Gesture failed to start.");
+            log.Add("PASS  " + key.App + " deterministic edge drop and lost-focus veto");
+            for (int i = 0; i < 70 && Windows.Bounds(key.Handle).Location == original.Location; i++) await Task.Delay(60);
+            if (!join.Viewing || !host.Sharing || Windows.Bounds(key.Handle).Location == original.Location)
+                throw new Exception("No visible handoff for " + key.App);
+            if (key.App == "chrome") join.ReturnViewer();
+            else b.Dispose(); // drop the link with a parked VS Code window
+            for (int i = 0; i < 70 && (host.Sharing || Windows.Bounds(key.Handle).Location != original.Location); i++) await Task.Delay(60);
+            if (host.Sharing || Windows.Bounds(key.Handle).Location != original.Location)
+                throw new Exception("Window failed to return after handoff.");
+            log.Add("PASS  " + key.App + " viewer with automatic restore on " + (key.App == "chrome" ? "return" : "link loss"));
+        }
+        finally
+        {
+            host.Close(); join.Close();
+            try { await Task.WhenAll(taskA, taskB); }
+            catch (Exception e) when (e is IOException or OperationCanceledException or ObjectDisposedException or SocketException) { }
+        }
+    }
+}

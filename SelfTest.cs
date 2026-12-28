@@ -13,7 +13,7 @@ internal static class SelfTest
         if (!condition) throw new InvalidOperationException("Failed: " + label);
         report.Add("PASS  " + label);
     }
-    public static int Run(string resultPath)
+    public static int Run(string resultPath, bool fixtures)
     {
         int exit = 0;
         var context = new ApplicationContext();
@@ -24,6 +24,7 @@ internal static class SelfTest
             try
             {
                 await Tests();
+                if (fixtures) await AppTests.Run(report, Path.GetDirectoryName(Path.GetFullPath(resultPath))!);
                 using var form = new Dashboard(true) { StartPosition = FormStartPosition.Manual, Location = new Point(-20000, -20000), ShowInTaskbar = false };
                 form.Show();
                 await Task.Delay(140);
