@@ -118,7 +118,8 @@ internal static class AppTests
         using var ui = new Control();
         ui.CreateControl();
         var host = new Relay(ui, a, Edge.Right, [], false, true, s => log.Add("Host: " + s));
-        var join = new Relay(ui, b, Edge.Left, [], false, true, s => log.Add("Peer: " + s), receiveOnly: true);
+        bool fullscreen = false;
+        var join = new Relay(ui, b, Edge.Left, [], false, true, s => log.Add("Peer: " + s), receiveOnly: true, fullscreen: () => fullscreen);
         var taskA = host.Listen(timeout.Token);
         var taskB = join.Listen(timeout.Token);
         try
@@ -129,6 +130,16 @@ internal static class AppTests
             join.Share(key.Handle);
             if (join.Sharing) throw new Exception("Receiver should never send a local window.");
             log.Add("PASS  " + key.App + " outbound capture blocked on a receive-only PC");
+            if (key.App == "chrome")
+            {
+                fullscreen = true;
+                host.Share(key.Handle);
+                for (int i = 0; i < 40 && host.Sharing; i++) await Task.Delay(25);
+                if (host.Sharing || join.Viewing || Windows.Bounds(key.Handle).Location != original.Location)
+                    throw new Exception("Fullscreen handoff was accepted.");
+                log.Add("PASS  Declined handoff during simulated fullscreen");
+                fullscreen = false;
+            }
             host.Observe(key.Handle, start, 10, true, key.Handle);
             host.Observe(key.Handle, end, 40, true, key.Handle);
             host.Observe(0, end, 50, false, 0);
@@ -141,12 +152,12 @@ internal static class AppTests
             for (int i = 0; i < 70 && Windows.Bounds(key.Handle).Location == original.Location; i++) await Task.Delay(60);
             if (!join.Viewing || !host.Sharing || Windows.Bounds(key.Handle).Location == original.Location)
                 throw new Exception("No visible handoff for " + key.App);
-            if (key.App == "chrome") join.ReturnViewer();
+            if (key.App == "chrome") fullscreen = true;
             else b.Dispose(); // drop the link with a parked VS Code window
             for (int i = 0; i < 70 && (host.Sharing || Windows.Bounds(key.Handle).Location != original.Location); i++) await Task.Delay(60);
             if (host.Sharing || Windows.Bounds(key.Handle).Location != original.Location)
                 throw new Exception("Window failed to return after handoff.");
-            log.Add("PASS  " + key.App + " viewer with automatic restore on " + (key.App == "chrome" ? "return" : "link loss"));
+            log.Add("PASS  " + key.App + " viewer with automatic restore on " + (key.App == "chrome" ? "simulated fullscreen" : "link loss"));
         }
         finally
         {
