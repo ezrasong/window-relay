@@ -53,7 +53,8 @@ internal sealed class Relay
                 {
                     case Kind.Start:
                         if (p.Id == Guid.Empty || (p.Data[0] & 0xfe) is not (0 or 2)) throw new InvalidDataException();
-                        if (viewer != null || source != null) { await link.Send(Kind.End, p.Id); break; }
+                        if (viewer != null || source != null)
+                        { await link.Send(Kind.End, p.Id); break; }
                         if (!Windows.Allowed((p.Data[0] & 2) == 0 ? "chrome" : "code", denied))
                         {
                             status("Blocked an incoming window.");
@@ -65,6 +66,10 @@ internal sealed class Relay
                             a => { if (rx != Guid.Empty) _ = link.Send(Kind.Input, rx, a.Pack()); });
                         viewer.FormClosed += (_, _) => ReturnViewer();
                         status("Incoming window. Close it to return.");
+                        await link.Send(Kind.Ready, rx);
+                        break;
+                    case Kind.Ready when p.Id == tx && source != null && capture == null:
+                        BeginCapture(source, tx);
                         break;
                     case Kind.Frame when p.Id == rx && viewer != null:
                         viewer.Display(p.Data);
@@ -74,7 +79,7 @@ internal sealed class Relay
                             await link.Send(Kind.Shown, rx);
                         }
                         break;
-                    case Kind.Shown when p.Id == tx && source != null:
+                    case Kind.Shown when p.Id == tx && source != null && capture != null:
                         if (started == 0) break;
                         started = 0;
                         if (!Windows.Eligible(source)) { Recall("Stopped by window rules."); break; }
@@ -87,7 +92,7 @@ internal sealed class Relay
                         status("Sharing " + source.App + ". Use Return window to bring it back.");
                         break;
                     case Kind.End:
-                        if (p.Id == tx && source != null) Recall("Window returned.", false);
+                        if (p.Id == tx && source != null) Recall(started == 0 ? "Window returned." : "The other PC didn’t accept this window.", false);
                         if (p.Id == rx && viewer != null) ReturnViewer(false);
                         break;
                     case Kind.Input when source != null && p.Id == tx && control && started == 0:
@@ -159,9 +164,14 @@ internal sealed class Relay
         started = Environment.TickCount64;
         status("Waiting for the first frame…");
         _ = link.Send(Kind.Start, id, [(byte)((key.App == "code" ? 2 : 0) + (control ? 1 : 0))]);
+    }
+
+    void BeginCapture(WindowKey key, Guid id)
+    {
+        if (!Windows.Eligible(key)) { Recall("Window no longer available."); return; }
         try
         {
-            capture = new Capture(w, () => Windows.Eligible(key), frame => link.Send(Kind.Frame, id, frame),
+            capture = new Capture(key.Handle, () => Windows.Eligible(key), frame => link.Send(Kind.Frame, id, frame),
                 error => { if (ui.IsHandleCreated && !ui.IsDisposed) ui.BeginInvoke((Action)(() => { if (tx == id) Recall(error); })); });
         }
         catch (Exception ex) { Recall("Cannot start capture. " + ex.Message); }
