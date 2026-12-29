@@ -62,10 +62,13 @@ internal sealed class Dashboard : Form
         var menu = tray.ContextMenuStrip = new ContextMenuStrip();
         menu.Items.Add("Show Window Relay", null, (_, _) => Reveal());
         var returnItem = menu.Items.Add("Return window", null, (_, _) => Return());
+        var pauseItem = menu.Items.Add("Pause sharing", null, (_, _) => relay?.Pause(!relay.Paused));
         var leaveItem = menu.Items.Add("Disconnect", null, (_, _) => Stop());
         menu.Opening += (_, _) =>
         {
             returnItem.Enabled = relay is { Sharing: true } or { Viewing: true };
+            pauseItem.Enabled = relay != null;
+            pauseItem.Text = relay?.Paused == true ? "Resume sharing" : "Pause sharing";
             leaveItem.Enabled = session != null;
         };
         menu.Items.Add(new ToolStripSeparator());
@@ -196,7 +199,7 @@ internal sealed class Dashboard : Form
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(nint w, System.Text.StringBuilder buf, int count);
     void Scan()
     {
-        if (View.Only || relay == null) return;
+        if (View.Only || relay == null || relay.Paused) return;
         var blocked = Blocked();
         var rows = new List<WindowRow>();
         EnumWindows((w, _) =>
@@ -227,7 +230,16 @@ internal sealed class Dashboard : Form
     void UpdateState(string message = "")
     {
         if (exiting || relay == null || session?.IsCancellationRequested != false) return;
-        if (relay.Sharing) View.Present(ScreenStep.Share, relay.SharedApp, relay.AwaitingFrame);
+        if (relay.Paused)
+        {
+            View.Present(ScreenStep.Receive);
+            View.Heading.Text = "Sharing paused";
+            View.Hint.Text = "This PC won’t send or receive windows.";
+            View.Route.Visibility = System.Windows.Visibility.Collapsed;
+            View.LiveName.Text = "To resume";
+            View.LiveDetail.Text = "Minimize this window, right-click the tray icon and choose Resume sharing.";
+        }
+        else if (relay.Sharing) View.Present(ScreenStep.Share, relay.SharedApp, relay.AwaitingFrame);
         else if (relay.Viewing) View.Present(ScreenStep.View, relay.ViewedApp);
         else
         {

@@ -132,12 +132,16 @@ internal static class AppTests
             log.Add("PASS  " + key.App + " outbound capture blocked on a receive-only PC");
             if (key.App == "chrome")
             {
-                fullscreen = true;
-                host.Share(key.Handle);
-                for (int i = 0; i < 40 && host.Sharing; i++) await Task.Delay(25);
-                if (host.Sharing || join.Viewing || Windows.Bounds(key.Handle).Location != original.Location)
-                    throw new Exception("Fullscreen handoff was accepted.");
-                log.Add("PASS  Declined handoff during simulated fullscreen");
+                foreach (bool manual in new[] { true, false })
+                {
+                    join.Pause(manual);
+                    fullscreen = !manual;
+                    host.Share(key.Handle);
+                    for (int i = 0; i < 40 && host.Sharing; i++) await Task.Delay(25);
+                    if (host.Sharing || join.Viewing || Windows.Bounds(key.Handle).Location != original.Location)
+                        throw new Exception("Paused handoff was accepted.");
+                    log.Add("PASS  Declined handoff during " + (manual ? "manual pause" : "simulated fullscreen"));
+                }
                 fullscreen = false;
             }
             host.Observe(key.Handle, start, 10, true, key.Handle);

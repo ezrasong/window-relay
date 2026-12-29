@@ -11,6 +11,20 @@ internal sealed class Relay
     readonly bool park;
     readonly bool receiveOnly;
     readonly Func<bool> fullscreen;
+    public bool Paused { get; private set; }
+    public void Pause(bool value)
+    {
+        Paused = value;
+        if (value)
+        {
+            cue.Hide();
+            drag = ready = 0;
+            Recall();
+            ReturnViewer();
+        }
+        watch.Interval = value || receiveOnly ? 1000 : 25;
+        status("");
+    }
     readonly System.Windows.Forms.Timer watch = new() { Interval = 25 };
     Viewer? viewer;
     WindowKey? source;
@@ -55,7 +69,7 @@ internal sealed class Relay
                 {
                     case Kind.Start:
                         if (p.Id == Guid.Empty || (p.Data[0] & 0xfe) is not (0 or 2)) throw new InvalidDataException();
-                        if (viewer != null || source != null || (receiveOnly && fullscreen()))
+                        if (Paused || viewer != null || source != null || (receiveOnly && fullscreen()))
                         { await link.Send(Kind.End, p.Id); break; }
                         if (!Windows.Allowed((p.Data[0] & 2) == 0 ? "chrome" : "code", denied))
                         {
@@ -111,6 +125,7 @@ internal sealed class Relay
     {
         long now = Environment.TickCount64;
         if (now - heartbeat >= 2000) { heartbeat = now; _ = link.Send(Kind.Ping, Guid.Empty); }
+        if (Paused) return;
         if (receiveOnly)
         {
             if (viewer != null && fullscreen()) ReturnViewer();
@@ -161,7 +176,7 @@ internal sealed class Relay
 
     public void Share(nint w, Rectangle? restore = null)
     {
-        if (receiveOnly || source != null || viewer != null || !link.Alive) return;
+        if (Paused || receiveOnly || source != null || viewer != null || !link.Alive) return;
         var key = Windows.Identify(w, denied);
         if (key == null) { status("Only restored, allowed Chrome or VS Code windows can move."); return; }
         source = key;
