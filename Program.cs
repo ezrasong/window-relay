@@ -5,6 +5,11 @@ static class Program
     static void Main(string[] args)
     {
         ApplicationConfiguration.Initialize();
+        if (args.Length == 2 && args[0] == "--benchmark")
+        {
+            Environment.ExitCode = Benchmark.Run(args[1]);
+            return;
+        }
         if (args.Length == 2 && args[0] is "--self-test" or "--app-test")
         {
             Environment.ExitCode = SelfTest.Run(args[1], args[0] == "--app-test");
