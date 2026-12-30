@@ -11,6 +11,10 @@ internal sealed class Relay
     readonly bool park;
     readonly bool receiveOnly;
     readonly Func<bool> fullscreen;
+    readonly int frameRate;
+    bool jpegOnly;
+    bool videoRequested;
+    internal bool HardwareViewing => viewer?.Hardware == true;
     public bool Paused { get; private set; }
     public void Pause(bool value)
     {
@@ -46,12 +50,13 @@ internal sealed class Relay
     public string? ViewedApp => viewer?.AppName;
     public string? SharedApp => source?.App switch { "code" => "Visual Studio Code", "chrome" => "Google Chrome", _ => null };
     public bool AwaitingFrame => started != 0;
-    public Relay(Control ui, Link link, Edge edge, string[] denied, bool control, bool park, Action<string> status, bool receiveOnly = false, Func<bool>? fullscreen = null)
+    public Relay(Control ui, Link link, Edge edge, string[] denied, bool control, bool park, Action<string> status, bool receiveOnly = false, Func<bool>? fullscreen = null, int frameRate = 60)
     {
         this.ui = ui; this.link = link; this.edge = edge; this.denied = denied;
         this.control = control; this.park = park; this.status = status;
         this.receiveOnly = receiveOnly;
         this.fullscreen = fullscreen ?? Windows.Fullscreen;
+        this.frameRate = Video.Rate(frameRate);
         if (receiveOnly) watch.Interval = 1000;
         watch.Tick += Tick;
     }
@@ -81,22 +86,47 @@ internal sealed class Relay
                         viewer = new Viewer((p.Data[0] & 2) == 0 ? "Chrome" : "VS Code", (p.Data[0] & 1) != 0,
                             a => { if (rx != Guid.Empty) _ = link.Send(Kind.Input, rx, a.Pack()); });
                         viewer.FormClosed += (_, _) => ReturnViewer();
+                        viewer.Resize += (_, _) =>
+                        {
+                            if (viewer?.WindowState == FormWindowState.Minimized)
+                                ui.BeginInvoke(() => { if (viewer?.WindowState == FormWindowState.Minimized) ReturnViewer(); });
+                        };
                         status("Incoming window. Close it to return.");
-                        await link.Send(Kind.Ready, rx);
+                        jpegOnly = !Video.Installed;
+                        await link.Send(Kind.Ready, rx, [(byte)(jpegOnly ? 0 : frameRate)]);
                         break;
                     case Kind.Ready when p.Id == tx && source != null && capture == null:
-                        BeginCapture(source, tx);
+                        BeginCapture(source, tx, Math.Min(frameRate, (int)p.Data[0]));
+                        break;
+                    case Kind.JpegOnly when p.Id == tx && source != null && capture != null && videoRequested:
+                        capture.Dispose();
+                        BeginCapture(source, tx, 0);
                         break;
                     case Kind.Frame when p.Id == rx && viewer != null:
-                        viewer.Display(p.Data);
+                        if (jpegOnly && p.Data[0] == 1) break;
+                        bool presented;
+                        try { presented = viewer.Display(p.Data); }
+                        catch (Exception e) when (p.Data[0] == 1 && e is InvalidOperationException or DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
+                        {
+                            viewer.StopVideo();
+                            jpegOnly = true;
+                            await link.Send(Kind.JpegOnly, rx);
+                            break;
+                        }
+                        if (!presented) { await link.Send(Kind.Consumed, rx); break; }
                         if (!viewer.Visible)
                         {
                             viewer.Show();
                             await link.Send(Kind.Shown, rx);
                         }
+                        else await link.Send(Kind.Consumed, rx);
+                        break;
+                    case Kind.Consumed when p.Id == tx:
+                        capture?.Acknowledge();
                         break;
                     case Kind.Shown when p.Id == tx && source != null && capture != null:
                         if (started == 0) break;
+                        capture.Acknowledge();
                         started = 0;
                         if (!Windows.Eligible(source)) { Recall("Stopped by window rules."); break; }
                         if (park)
@@ -187,13 +217,15 @@ internal sealed class Relay
         _ = link.Send(Kind.Start, id, [(byte)((key.App == "code" ? 2 : 0) + (control ? 1 : 0))]);
     }
 
-    void BeginCapture(WindowKey key, Guid id)
+    void BeginCapture(WindowKey key, Guid id, int rate)
     {
         if (!Windows.Eligible(key)) { Recall("Window no longer available."); return; }
+        videoRequested = rate > 0;
         try
         {
             capture = new Capture(key.Handle, () => Windows.Eligible(key), frame => link.Send(Kind.Frame, id, frame),
-                error => { if (ui.IsHandleCreated && !ui.IsDisposed) ui.BeginInvoke((Action)(() => { if (tx == id) Recall(error); })); });
+                error => { if (ui.IsHandleCreated && !ui.IsDisposed) ui.BeginInvoke((Action)(() => { if (tx == id) Recall(error); })); },
+                rate, flowControl: true);
         }
         catch (Exception ex) { Recall("Cannot start capture. " + ex.Message); }
     }

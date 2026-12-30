@@ -9,7 +9,7 @@ using System.Security.Cryptography.X509Certificates;
 
 namespace WindowRelay;
 
-internal enum Kind : byte { Start = 1, Frame, Shown, End, Input, Ping, Ready }
+internal enum Kind : byte { Start = 1, Frame, Shown, End, Input, Ping, Ready, JpegOnly, Consumed }
 internal record Packet(Kind Type, Guid Id, byte[] Data);
 
 internal sealed class Link : IDisposable
@@ -106,10 +106,10 @@ internal sealed class Link : IDisposable
     {
         if (!(type switch
         {
-            Kind.Start => size == 1,
+            Kind.Start or Kind.Ready => size == 1,
             Kind.Frame => size is > 0 and <= 4_000_000,
             Kind.Input => size == 16,
-            Kind.End or Kind.Shown or Kind.Ping or Kind.Ready => size == 0,
+            Kind.End or Kind.Shown or Kind.Ping or Kind.JpegOnly or Kind.Consumed => size == 0,
             _ => false
         })) throw new InvalidDataException("Unexpected message.");
     }

@@ -156,6 +156,7 @@ internal static class AppTests
             for (int i = 0; i < 70 && Windows.Bounds(key.Handle).Location == original.Location; i++) await Task.Delay(60);
             if (!join.Viewing || !host.Sharing || Windows.Bounds(key.Handle).Location == original.Location)
                 throw new Exception("No visible handoff for " + key.App);
+            log.Add("INFO  " + key.App + (join.HardwareViewing ? " Direct3D video" : " JPEG"));
             if (key.App == "chrome") fullscreen = true;
             else b.Dispose(); // drop the link with a parked VS Code window
             for (int i = 0; i < 70 && (host.Sharing || Windows.Bounds(key.Handle).Location != original.Location); i++) await Task.Delay(60);
