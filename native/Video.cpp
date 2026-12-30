@@ -206,3 +206,184 @@ API HRESULT Encode(Encoder** state, IUnknown* surface, UINT w, UINT h, UINT fps,
 } catch (HRESULT hr) { return hr; } catch (...) { return E_FAIL; }
 
 API void FreeEncoder(Encoder* state) { delete state; }
+
+struct Decoder {
+    ComPtr<ID3D11Device> device;
+    ComPtr<ID3D11DeviceContext> context;
+    ComPtr<IMFDXGIDeviceManager> manager;
+    ComPtr<IMFTransform> transform;
+    ComPtr<IDXGISwapChain1> swap;
+    ComPtr<ID3D11VideoDevice> video;
+    ComPtr<ID3D11VideoContext> processorContext;
+    ComPtr<ID3D11VideoProcessorEnumerator> formats;
+    ComPtr<ID3D11VideoProcessor> processor;
+    ComPtr<ID3D11VideoProcessorOutputView> target;
+    UINT w = 0, h = 0, outW = 0, outH = 0;
+    LONGLONG pts = 0;
+    bool started = false;
+
+    ~Decoder() {
+        if (transform) {
+            transform->ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0);
+            transform->ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, 0);
+            transform.Reset();
+        }
+        if (started) MFShutdown();
+    }
+
+    void init(HWND hwnd, UINT width, UINT height) {
+        w = width;
+        h = height;
+        check(MFStartup(MF_VERSION, MFSTARTUP_LITE));
+        started = true;
+        check(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr,
+              D3D11_CREATE_DEVICE_VIDEO_SUPPORT | D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+              nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, &context));
+        ComPtr<ID3D10Multithread> threads;
+        check(context.As(&threads));
+        threads->SetMultithreadProtected(TRUE);
+        check(device.As(&video));
+        check(context.As(&processorContext));
+        UINT reset;
+        check(MFCreateDXGIDeviceManager(&reset, &manager));
+        check(manager->ResetDevice(device.Get(), reset));
+        check(CoCreateInstance(CLSID_CMSH264DecoderMFT, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&transform)));
+        ComPtr<IMFAttributes> attributes;
+        check(transform->GetAttributes(&attributes));
+        check(attributes->SetUINT32(MF_LOW_LATENCY, TRUE));
+        check(transform->ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, reinterpret_cast<ULONG_PTR>(manager.Get())));
+        ComPtr<IMFMediaType> input;
+        check(MFCreateMediaType(&input));
+        check(input->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video));
+        check(input->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_H264));
+        check(MFSetAttributeSize(input.Get(), MF_MT_FRAME_SIZE, w, h));
+        check(input->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive));
+        check(transform->SetInputType(0, input.Get(), 0));
+        setOutput();
+        check(transform->ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0));
+        check(transform->ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0));
+
+        ComPtr<IDXGIDevice1> dxgi;
+        ComPtr<IDXGIAdapter> adapter;
+        ComPtr<IDXGIFactory2> factory;
+        check(device.As(&dxgi));
+        check(dxgi->SetMaximumFrameLatency(1));
+        check(dxgi->GetAdapter(&adapter));
+        check(adapter->GetParent(IID_PPV_ARGS(&factory)));
+        DXGI_SWAP_CHAIN_DESC1 desc{};
+        desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        desc.SampleDesc.Count = 1;
+        desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+        desc.BufferCount = 2;
+        desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+        check(factory->CreateSwapChainForHwnd(device.Get(), hwnd, &desc, nullptr, nullptr, &swap));
+        check(factory->MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER));
+    }
+
+    void setOutput() {
+        for (DWORD i = 0; i < 32; ++i) {
+            ComPtr<IMFMediaType> type;
+            check(transform->GetOutputAvailableType(0, i, &type));
+            GUID subtype;
+            check(type->GetGUID(MF_MT_SUBTYPE, &subtype));
+            if (subtype != MFVideoFormat_NV12) continue;
+            UINT x, y;
+            check(MFGetAttributeSize(type.Get(), MF_MT_FRAME_SIZE, &x, &y));
+            if (x < w || y < h || x > w + 31 || y > h + 31) throw HRESULT(E_INVALIDARG);
+            check(transform->SetOutputType(0, type.Get(), 0));
+            return;
+        }
+        throw HRESULT(MF_E_INVALIDMEDIATYPE);
+    }
+
+    void resize(UINT width, UINT height) {
+        target.Reset();
+        processor.Reset();
+        formats.Reset();
+        check(swap->ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, 0));
+        D3D11_VIDEO_PROCESSOR_CONTENT_DESC desc{};
+        desc.InputFrameFormat = D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE;
+        desc.InputFrameRate = desc.OutputFrameRate = {60, 1};
+        desc.InputWidth = w;
+        desc.InputHeight = h;
+        desc.OutputWidth = outW = width;
+        desc.OutputHeight = outH = height;
+        desc.Usage = D3D11_VIDEO_USAGE_PLAYBACK_NORMAL;
+        check(video->CreateVideoProcessorEnumerator(&desc, &formats));
+        check(video->CreateVideoProcessor(formats.Get(), 0, &processor));
+        ComPtr<ID3D11Texture2D> back;
+        check(swap->GetBuffer(0, IID_PPV_ARGS(&back)));
+        D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC view{};
+        view.ViewDimension = D3D11_VPOV_DIMENSION_TEXTURE2D;
+        check(video->CreateVideoProcessorOutputView(back.Get(), formats.Get(), &view, &target));
+        processorContext->VideoProcessorSetStreamAutoProcessingMode(processor.Get(), 0, FALSE);
+        processorContext->VideoProcessorSetStreamFrameFormat(processor.Get(), 0, D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE);
+    }
+
+    void present(IMFSample* sample, UINT width, UINT height, RECT dest) {
+        ComPtr<IMFMediaBuffer> buffer;
+        ComPtr<IMFDXGIBuffer> gpu;
+        ComPtr<ID3D11Texture2D> texture;
+        check(sample->GetBufferByIndex(0, &buffer));
+        check(buffer.As(&gpu));
+        check(gpu->GetResource(IID_PPV_ARGS(&texture)));
+        if (width != outW || height != outH) resize(width, height);
+        D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC input{};
+        input.ViewDimension = D3D11_VPIV_DIMENSION_TEXTURE2D;
+        check(gpu->GetSubresourceIndex(&input.Texture2D.ArraySlice));
+        ComPtr<ID3D11VideoProcessorInputView> view;
+        check(video->CreateVideoProcessorInputView(texture.Get(), formats.Get(), &input, &view));
+        RECT src{0, 0, LONG(w), LONG(h)};
+        processorContext->VideoProcessorSetStreamSourceRect(processor.Get(), 0, TRUE, &src);
+        processorContext->VideoProcessorSetStreamDestRect(processor.Get(), 0, TRUE, &dest);
+        D3D11_VIDEO_PROCESSOR_STREAM stream{};
+        stream.Enable = TRUE;
+        stream.pInputSurface = view.Get();
+        check(processorContext->VideoProcessorBlt(processor.Get(), target.Get(), 0, 1, &stream));
+        check(swap->Present(0, 0));
+    }
+
+    HRESULT decode(BYTE* bytes, DWORD length, UINT width, UINT height, RECT dest) {
+        ComPtr<IMFSample> input;
+        ComPtr<IMFMediaBuffer> buffer;
+        check(MFCreateSample(&input));
+        check(MFCreateMemoryBuffer(length, &buffer));
+        BYTE* write;
+        check(buffer->Lock(&write, nullptr, nullptr));
+        memcpy(write, bytes, length);
+        check(buffer->Unlock());
+        check(buffer->SetCurrentLength(length));
+        check(input->AddBuffer(buffer.Get()));
+        check(input->SetSampleTime(pts));
+        check(input->SetSampleDuration(83333));
+        pts += 83333;
+        check(transform->ProcessInput(0, input.Get(), 0));
+        bool displayed = false;
+        for (int i = 0; i < 8; ++i) {
+            MFT_OUTPUT_DATA_BUFFER output{};
+            DWORD flags = 0;
+            HRESULT hr = transform->ProcessOutput(0, 1, &output, &flags);
+            if (output.pEvents) output.pEvents->Release();
+            ComPtr<IMFSample> sample;
+            sample.Attach(output.pSample);
+            if (hr == MF_E_TRANSFORM_NEED_MORE_INPUT) return displayed ? S_OK : S_FALSE;
+            if (hr == MF_E_TRANSFORM_STREAM_CHANGE) { setOutput(); continue; }
+            check(hr);
+            if (!sample) return E_UNEXPECTED;
+            present(sample.Get(), width, height, dest);
+            displayed = true;
+        }
+        return E_UNEXPECTED;
+    }
+};
+
+API HRESULT Decode(Decoder** state, HWND hwnd, BYTE* data, int length, UINT w, UINT h, UINT width, UINT height, RECT dest) try {
+    if (!*state) {
+        *state = new Decoder();
+        (*state)->init(hwnd, w, h);
+    }
+    if (w != (*state)->w || h != (*state)->h || length < 6) return E_INVALIDARG;
+    return (*state)->decode(data + 5, length - 5, width, height, dest);
+} catch (HRESULT hr) { return hr; } catch (...) { return E_FAIL; }
+
+API void FreeDecoder(Decoder* state) { delete state; }
