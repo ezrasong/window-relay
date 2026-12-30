@@ -66,6 +66,15 @@ internal sealed class Viewer : Form
     readonly Action<ActionData> send;
     readonly bool control;
     Image? image;
+    nint decoder;
+    Size videoSize;
+    public bool Hardware => decoder != 0;
+    internal void StopVideo()
+    {
+        if (decoder == 0) return;
+        Video.FreeDecoder(decoder);
+        decoder = 0;
+    }
     long lastMove;
     Rectangle viewport;
     bool held;
@@ -103,29 +112,48 @@ internal sealed class Viewer : Form
         }
         return false;
     }
-    public void Display(byte[] data)
+    public bool Display(byte[] data)
     {
+        if (data.Length > 0 && data[0] == 1)
+        {
+            var size = Video.ReadSize(data);
+            if (videoSize != size) StopVideo();
+            if (videoSize.IsEmpty && image == null) Fit(size);
+            videoSize = size;
+            image?.Dispose();
+            image = null;
+            viewport = Viewport(size);
+            return Video.Present(ref decoder, Handle, data, size, ClientSize, viewport);
+        }
+        StopVideo();
         if (!ValidFrame(data)) throw new InvalidDataException("Invalid JPEG frame.");
         using var ms = new MemoryStream(data, false);
         using var decoded = Image.FromStream(ms, false, true);
         if (decoded.Width > 1920 || decoded.Height > 1200) throw new InvalidDataException("Frame too large.");
         var old = image;
         image = new Bitmap(decoded);
-        if (old == null)
-        {
-            var a = Screen.FromControl(this).WorkingArea;
-            var scale = Math.Min(1, Math.Min(a.Width * .82 / image.Width, a.Height * .8 / image.Height));
-            ClientSize = new Size((int)(image.Width * scale), (int)(image.Height * scale));
-        }
+        if (old == null && videoSize.IsEmpty) Fit(image.Size);
         old?.Dispose();
         Invalidate();
+        return true;
     }
+    void Fit(Size size)
+    {
+        var a = Screen.FromControl(this).WorkingArea;
+        var scale = Math.Min(1, Math.Min(a.Width * .82 / size.Width, a.Height * .8 / size.Height));
+        ClientSize = new Size((int)(size.Width * scale), (int)(size.Height * scale));
+    }
+    Rectangle Viewport(Size size)
+    {
+        double scale = Math.Min((double)ClientSize.Width / size.Width, (double)ClientSize.Height / size.Height);
+        int w = (int)(size.Width * scale), h = (int)(size.Height * scale);
+        return new Rectangle((ClientSize.Width - w) / 2, (ClientSize.Height - h) / 2, w, h);
+    }
+    protected override void OnPaintBackground(PaintEventArgs e) { if (!Hardware) base.OnPaintBackground(e); }
     protected override void OnPaint(PaintEventArgs e)
     {
         if (image == null) return;
-        double scale = Math.Min((double)ClientSize.Width / image.Width, (double)ClientSize.Height / image.Height);
-        int w = (int)(image.Width * scale), h = (int)(image.Height * scale);
-        viewport = new Rectangle((ClientSize.Width - w) / 2, (ClientSize.Height - h) / 2, w, h);
+        viewport = Viewport(image.Size);
         e.Graphics.InterpolationMode = InterpolationMode.Bilinear;
         e.Graphics.DrawImage(image, viewport);
     }
@@ -164,5 +192,5 @@ internal sealed class Viewer : Form
         if (control && (ModifierKeys & (Keys.Alt | Keys.Control)) == 0 && !char.IsControl(e.KeyChar))
             send(new ActionData(ActionCode.Text, Value: e.KeyChar));
     }
-    protected override void Dispose(bool disposing) { if (disposing) image?.Dispose(); base.Dispose(disposing); }
+    protected override void Dispose(bool disposing) { if (disposing) { StopVideo(); image?.Dispose(); } base.Dispose(disposing); }
 }
