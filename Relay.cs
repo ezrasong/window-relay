@@ -48,7 +48,7 @@ internal sealed class Relay
     public bool Sharing => source != null;
     public bool Viewing => viewer != null;
     public string? ViewedApp => viewer?.AppName;
-    public string? SharedApp => source?.App switch { "code" => "Visual Studio Code", "chrome" => "Google Chrome", _ => null };
+    public string? SharedApp => source == null ? null : Windows.AppName(source.App);
     public bool AwaitingFrame => started != 0;
     public Relay(Control ui, Link link, Edge edge, string[] denied, bool control, bool park, Action<string> status, bool receiveOnly = false, Func<bool>? fullscreen = null, int frameRate = 60)
     {
@@ -73,17 +73,18 @@ internal sealed class Relay
                 switch (p.Type)
                 {
                     case Kind.Start:
-                        if (p.Id == Guid.Empty || (p.Data[0] & 0xfe) is not (0 or 2)) throw new InvalidDataException();
+                        if (p.Id == Guid.Empty) throw new InvalidDataException();
+                        var offer = Offer.Read(p.Data);
                         if (Paused || viewer != null || source != null || (receiveOnly && fullscreen()))
                         { await link.Send(Kind.End, p.Id); break; }
-                        if (!Windows.Allowed((p.Data[0] & 2) == 0 ? "chrome" : "code", denied))
+                        if (!Windows.Allowed(offer.App, denied))
                         {
                             status("Blocked an incoming window.");
                             await link.Send(Kind.End, p.Id);
                             break;
                         }
                         rx = p.Id;
-                        viewer = new Viewer((p.Data[0] & 2) == 0 ? "Chrome" : "VS Code", (p.Data[0] & 1) != 0,
+                        viewer = new Viewer(Windows.AppName(offer.App), offer.Control,
                             a => { if (rx != Guid.Empty) _ = link.Send(Kind.Input, rx, a.Pack()); });
                         viewer.FormClosed += (_, _) => ReturnViewer();
                         viewer.Resize += (_, _) =>
@@ -214,7 +215,7 @@ internal sealed class Relay
         var id = tx = Guid.NewGuid();
         started = Environment.TickCount64;
         status("Waiting for the first frame…");
-        _ = link.Send(Kind.Start, id, [(byte)((key.App == "code" ? 2 : 0) + (control ? 1 : 0))]);
+        _ = link.Send(Kind.Start, id, new Offer(key.App, control).Pack());
     }
 
     void BeginCapture(WindowKey key, Guid id, int rate)

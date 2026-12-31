@@ -83,7 +83,17 @@ internal static class Windows
         return dist is >= 0 and < 56 && p.Y > screen.Top + 60 && p.Y < screen.Bottom - 60;
     }
 
-    public static string Normalize(string s) => Path.GetFileNameWithoutExtension(s.Trim()).ToLowerInvariant();
+    public static string AppName(string name) => name switch
+    {
+        "chrome" => "Google Chrome",
+        "code" => "Visual Studio Code",
+        _ => name + ".exe"
+    };
+    public static string Normalize(string s)
+    {
+        var name = Path.GetFileName(s.Trim().Trim('"')).ToLowerInvariant();
+        return name.EndsWith(".exe", StringComparison.Ordinal) ? name[..^4] : name;
+    }
     public static bool Allowed(string name, IEnumerable<string> denied) =>
         name is "chrome" or "code" && !denied.Select(Normalize).Contains(name);
 
