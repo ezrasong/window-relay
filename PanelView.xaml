@@ -109,15 +109,11 @@
                             </CheckBox>
                         </StackPanel>
                     </Border>
-                    <TextBlock FontWeight="SemiBold" Margin="0,20,0,8" Text="Allowed apps"/>
-                    <Border Style="{StaticResource Group}">
-                        <StackPanel>
-                            <CheckBox x:Name="Chrome" Tag="&#xE774;" IsChecked="True" Content="Google Chrome"/>
-                            <Border Style="{StaticResource Separator}" Margin="44,0,14,0"/>
-                            <CheckBox x:Name="Code" Tag="&#xE943;" IsChecked="True" Content="Visual Studio Code"/>
-                        </StackPanel>
-                    </Border>
-                    <TextBlock Style="{StaticResource Note}" Margin="0,10,0,0" Text="Only these apps can be shared. Maximized, fullscreen and borderless fullscreen windows stay on this PC."/>
+                    <TextBlock FontWeight="SemiBold" Margin="0,20,0,5" Text="Blocked apps"/>
+                    <TextBlock Style="{StaticResource Note}" Text="Block sending and receiving by name, e.g. Discord.exe, steam.exe"/>
+                    <TextBox x:Name="Blocklist" Margin="0,8,0,0" MinHeight="42" MaxHeight="90" AcceptsReturn="True" TextWrapping="Wrap"
+                             VerticalScrollBarVisibility="Auto" AutomationProperties.Name="Blocked executable names, separated by commas or new lines"/>
+                    <TextBlock Style="{StaticResource Note}" Margin="0,8,0,0" Text="Fullscreen and borderless fullscreen windows stay local. Built-in exclusions cover VALORANT, Apex Legends and CS2."/>
                     <TextBlock FontWeight="SemiBold" Margin="0,20,0,8" Text="Performance"/>
                     <Border Style="{StaticResource Group}">
                         <StackPanel>
@@ -247,7 +243,7 @@
                                             <TextBlock Text="{Binding Glyph}" Style="{StaticResource Glyph}" Width="30"/>
                                             <StackPanel>
                                                 <TextBlock Text="{Binding DisplayTitle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" ToolTip="{Binding Title}"/>
-                                                <TextBlock Text="{Binding App}" Style="{StaticResource Note}"/>
+                                                <TextBlock Text="{Binding App}" Style="{StaticResource Note}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" ToolTip="{Binding Key.App}"/>
                                             </StackPanel>
                                         </DockPanel>
                                     </DataTemplate>

@@ -20,7 +20,7 @@ internal readonly record struct Offer(string App, bool Control)
     static readonly UTF8Encoding Utf8 = new(false, true);
     public const int Limit = 1 + 255 * 3;
     public static bool Valid(string name) => name.Length is > 0 and <= 255 &&
-        name == name.Trim() && name is not ("." or "..") &&
+        name == name.Trim() && name is not ("." or "..") && !name.Contains(',') && !name.Contains(';') &&
         name.IndexOfAny(Path.GetInvalidFileNameChars()) < 0 &&
         !name.Any(c => char.IsControl(c) || char.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.Format);
     public byte[] Pack()

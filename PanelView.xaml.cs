@@ -15,8 +15,8 @@ internal enum ScreenStep { Connect, Options, Pairing, Verify, Waiting, Choose, R
 
 internal sealed record WindowRow(WindowKey Key, string Title)
 {
-    public string Glyph => Key.App == "code" ? "\uE943" : "\uE774";
-    public string App => Key.App == "code" ? "Visual Studio Code" : "Google Chrome";
+    public string Glyph => Key.App switch { "code" => "\uE943", "chrome" => "\uE774", _ => "\uE737" };
+    public string App => Windows.AppName(Key.App);
     public string DisplayTitle
     {
         get
@@ -204,15 +204,7 @@ public partial class PanelView : Ui.UserControl
         Choices.SelectedItem = rows.FirstOrDefault(x => x.Key == last);
         Show(Choices, rows.Count != 0); Show(Empty, rows.Count == 0);
         Show(DragHelp, rows.Count != 0);
-        string apps = (Chrome.IsChecked, Code.IsChecked) switch
-        {
-            (true, true) => "Chrome or VS Code",
-            (true, _) => "Chrome",
-            (_, true) => "VS Code",
-            _ => ""
-        };
-        Empty.Text = apps == "" ? "Both apps are blocked. Disconnect and enable one in Settings." :
-            $"Open a {apps} window or restore it to its normal size, then select Refresh.";
+        Empty.Text = "Open an app outside fullscreen, then select Refresh. Check Blocked apps in Settings if a window is missing.";
         if (Step == ScreenStep.Choose) Primary.IsEnabled = Choices.SelectedItem != null;
     }
     internal void Codes(string pair)
@@ -280,7 +272,7 @@ public partial class PanelView : Ui.UserControl
                 Heading.Text = "Verify both PCs";
                 Hint.Text = "Compare both rows on the two screens. If any group differs, decline the connection.";
                 Permission.Text = Only ? "This PC will only receive windows." : AllowInput ?
-                    "The other PC can click and type in your shared window, including a VS Code terminal." : "The other PC can view your shared window. Remote control is off.";
+                    "The other PC can click and type in the shared window, including terminals." : "The other PC can view your shared window. Remote control is off.";
                 Primary.Content = "Codes match";
                 Secondary.Focus();
                 break;

@@ -130,7 +130,7 @@ internal sealed class Relay
                         capture.Acknowledge();
                         started = 0;
                         if (!Windows.Eligible(source)) { Recall("Stopped by window rules."); break; }
-                        if (park)
+                        if (park && !Windows.IsZoomed(source.Handle))
                         {
                             var desktop = SystemInformation.VirtualScreen;
                             parked = Windows.Move(source.Handle, new Point(desktop.Right - 2, original.Top));
@@ -209,7 +209,7 @@ internal sealed class Relay
     {
         if (Paused || receiveOnly || source != null || viewer != null || !link.Alive) return;
         var key = Windows.Identify(w, denied);
-        if (key == null) { status("Only restored, allowed Chrome or VS Code windows can move."); return; }
+        if (key == null) { status("That window can’t be shared. Check the blocklist and exit fullscreen."); return; }
         source = key;
         original = restore ?? Windows.Bounds(w);
         var id = tx = Guid.NewGuid();
