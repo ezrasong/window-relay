@@ -1,0 +1,168 @@
+using System.Runtime.InteropServices;
+using System.Buffers.Binary;
+using System.Drawing.Drawing2D;
+
+namespace WindowRelay;
+
+internal enum ActionCode { Move = 1, LeftDown, LeftUp, RightDown, RightUp, Wheel, Text, Key }
+
+internal readonly record struct ActionData(ActionCode Code, int X = 0, int Y = 0, int Value = 0)
+{
+    public byte[] Pack()
+    {
+        byte[] b = new byte[16];
+        BinaryPrimitives.WriteInt32LittleEndian(b, (int)Code);
+        BinaryPrimitives.WriteInt32LittleEndian(b.AsSpan(4), X);
+        BinaryPrimitives.WriteInt32LittleEndian(b.AsSpan(8), Y);
+        BinaryPrimitives.WriteInt32LittleEndian(b.AsSpan(12), Value);
+        return b;
+    }
+    public static ActionData Read(byte[] b) => new((ActionCode)BitConverter.ToInt32(b, 0), BitConverter.ToInt32(b, 4),
+        BitConverter.ToInt32(b, 8), BitConverter.ToInt32(b, 12));
+    public static bool Navigation(int k) => k is 8 or 9 or 13 or 27 or >= 33 and <= 40 or 46;
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern bool PostMessage(nint w, uint msg, nint param, nint data);
+    [DllImport("user32.dll")] static extern uint MapVirtualKey(uint code, uint map);
+    // The peer cannot select a handle, message, system shortcut or arbitrary virtual key.
+    public bool Deliver(WindowKey key)
+    {
+        if (!Windows.Eligible(key)) return false;
+        nint w = key.Handle;
+        if (Code == ActionCode.Text)
+            return Value is >= 32 and <= 65535 && PostMessage(w, 0x102, Value, 1);
+        if (Code == ActionCode.Key)
+        {
+            if (!Navigation(Value)) return false;
+            int scan = (int)MapVirtualKey((uint)Value, 0) << 16;
+            if (Value >= 33) scan |= 1 << 24;
+            return PostMessage(w, 0x100, Value, scan | 1) && PostMessage(w, 0x101, Value, unchecked((int)0xc0000001) | scan);
+        }
+        if (X is < 0 or > 65535 || Y is < 0 or > 65535) return false;
+        Rectangle f = Windows.Frame(w);
+        Point origin = new();
+        if (!Windows.ClientToScreen(w, ref origin) || !Windows.GetClientRect(w, out var client)) return false;
+        int sx = f.Left + X * f.Width / 65536, sy = f.Top + Y * f.Height / 65536;
+        int x = sx - origin.X, y = sy - origin.Y;
+        if (!client.Rect.Contains(x, y)) return false;
+        int point = (x & 65535) | (y << 16);
+        return Code switch
+        {
+            ActionCode.Move => PostMessage(w, 0x200, Value == 1 ? 1 : 0, point),
+            ActionCode.LeftDown => PostMessage(w, 0x201, 1, point),
+            ActionCode.LeftUp => PostMessage(w, 0x202, 0, point),
+            ActionCode.RightDown => PostMessage(w, 0x204, 2, point),
+            ActionCode.RightUp => PostMessage(w, 0x205, 0, point),
+            ActionCode.Wheel => PostMessage(w, 0x20A, Math.Clamp(Value, -960, 960) << 16, (sx & 65535) | (sy << 16)),
+            _ => false
+        };
+    }
+}
+
+internal sealed class Viewer : Form
+{
+    public string AppName { get; }
+    protected override bool ShowWithoutActivation => true;
+    readonly Action<ActionData> send;
+    readonly bool control;
+    Image? image;
+    long lastMove;
+    Rectangle viewport;
+    bool held;
+    public Viewer(string app, bool control, Action<ActionData> send)
+    {
+        this.send = send; this.control = control;
+        AppName = app;
+        Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? SystemIcons.Application;
+        Text = app + (control ? " (interactive)" : " (view only)") + " — Window Relay";
+        BackColor = Color.FromArgb(21, 25, 31);
+        ClientSize = new Size(900, 600);
+        MinimumSize = new Size(320, 220);
+        StartPosition = FormStartPosition.CenterScreen;
+        DoubleBuffered = true;
+        ResizeRedraw = true;
+    }
+    // Our encoder produces baseline JPEG. Check the frame header before the
+    // decoder allocates its pixel buffer, even when the sender is paired.
+    internal static bool ValidFrame(ReadOnlySpan<byte> data)
+    {
+        if (data.Length < 4 || data[0] != 0xff || data[1] != 0xd8) return false;
+        var rest = data[2..];
+        while (rest.Length >= 4 && rest[0] == 0xff)
+        {
+            int size = BinaryPrimitives.ReadUInt16BigEndian(rest[2..]);
+            if (size < 2 || size + 2 > rest.Length) return false;
+            if (rest[1] == 0xc0)
+            {
+                return size >= 8 && rest[4] == 8 &&
+                    BinaryPrimitives.ReadUInt16BigEndian(rest[5..]) is > 0 and <= 1200 &&
+                    BinaryPrimitives.ReadUInt16BigEndian(rest[7..]) is > 0 and <= 1920;
+            }
+            if (rest[1] is not (0xe0 or 0xdb or 0xc4 or 0xfe)) return false;
+            rest = rest[(size + 2)..];
+        }
+        return false;
+    }
+    public void Display(byte[] data)
+    {
+        if (!ValidFrame(data)) throw new InvalidDataException("Invalid JPEG frame.");
+        using var ms = new MemoryStream(data, false);
+        using var decoded = Image.FromStream(ms, false, true);
+        if (decoded.Width > 1920 || decoded.Height > 1200) throw new InvalidDataException("Frame too large.");
+        var old = image;
+        image = new Bitmap(decoded);
+        if (old == null)
+        {
+            var a = Screen.FromControl(this).WorkingArea;
+            var scale = Math.Min(1, Math.Min(a.Width * .82 / image.Width, a.Height * .8 / image.Height));
+            ClientSize = new Size((int)(image.Width * scale), (int)(image.Height * scale));
+        }
+        old?.Dispose();
+        Invalidate();
+    }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        if (image == null) return;
+        double scale = Math.Min((double)ClientSize.Width / image.Width, (double)ClientSize.Height / image.Height);
+        int w = (int)(image.Width * scale), h = (int)(image.Height * scale);
+        viewport = new Rectangle((ClientSize.Width - w) / 2, (ClientSize.Height - h) / 2, w, h);
+        e.Graphics.InterpolationMode = InterpolationMode.Bilinear;
+        e.Graphics.DrawImage(image, viewport);
+    }
+    void Pointer(ActionCode kind, Point p, int value = 0)
+    {
+        if (!control || !ContainsFocus || viewport.Width <= 0 || viewport.Height <= 0 || (!held && !viewport.Contains(p))) return;
+        send(new ActionData(kind, Math.Clamp((p.X - viewport.X) * 65536 / viewport.Width, 0, 65535),
+            Math.Clamp((p.Y - viewport.Y) * 65536 / viewport.Height, 0, 65535), value));
+    }
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        if (Environment.TickCount64 - lastMove < 20) return;
+        lastMove = Environment.TickCount64;
+        Pointer(ActionCode.Move, e.Location, held ? 1 : 0);
+    }
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        if (!viewport.Contains(e.Location)) return;
+        if (e.Button == MouseButtons.Left) { held = true; Pointer(ActionCode.LeftDown, e.Location); }
+        if (e.Button == MouseButtons.Right) Pointer(ActionCode.RightDown, e.Location);
+    }
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        if (e.Button == MouseButtons.Left) { Pointer(ActionCode.LeftUp, e.Location); held = false; }
+        if (e.Button == MouseButtons.Right) Pointer(ActionCode.RightUp, e.Location);
+    }
+    protected override void OnMouseWheel(MouseEventArgs e) => Pointer(ActionCode.Wheel, e.Location, e.Delta);
+    protected override bool IsInputKey(Keys k) => ActionData.Navigation((int)(k & Keys.KeyCode)) || base.IsInputKey(k);
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        if (control && e.Modifiers == Keys.None && ActionData.Navigation(e.KeyValue))
+        { send(new ActionData(ActionCode.Key, Value: e.KeyValue)); e.SuppressKeyPress = true; }
+    }
+    protected override void OnKeyPress(KeyPressEventArgs e)
+    {
+        if (control && (ModifierKeys & (Keys.Alt | Keys.Control)) == 0 && !char.IsControl(e.KeyChar))
+            send(new ActionData(ActionCode.Text, Value: e.KeyChar));
+    }
+    protected override void Dispose(bool disposing) { if (disposing) image?.Dispose(); base.Dispose(disposing); }
+}
