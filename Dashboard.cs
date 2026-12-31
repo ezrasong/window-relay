@@ -265,6 +265,11 @@ internal sealed class Dashboard : Form
         Save();
         await RunSession(server, ip, Link.Port);
     }
+    internal Task RunTestPeer(bool server, int port, TaskCompletionSource? ready = null)
+    {
+        if (!preview || !View.Only) throw new InvalidOperationException("Only test receive-only previews on loopback.");
+        return RunSession(server, IPAddress.Loopback, port, ready);
+    }
     async Task RunSession(bool server, IPAddress ip, int port, TaskCompletionSource? ready = null)
     {
         using var cancelSession = new CancellationTokenSource();
