@@ -9,7 +9,7 @@ using System.Security.Cryptography.X509Certificates;
 
 namespace WindowRelay;
 
-internal enum Kind : byte { Start = 1, Frame, Shown, End, Input, Ping }
+internal enum Kind : byte { Start = 1, Frame, Shown, End, Input, Ping, Ready }
 internal record Packet(Kind Type, Guid Id, byte[] Data);
 
 internal sealed class Link : IDisposable
@@ -93,10 +93,10 @@ internal sealed class Link : IDisposable
             string pair = host ? Print(cert) + "\n" + Print(peer) : Print(peer) + "\n" + Print(cert);
             timeout.CancelAfter(TimeSpan.FromMinutes(2));
             if (!await confirm(pair).WaitAsync(timeout.Token)) throw new OperationCanceledException("Pairing declined.");
-            await link.tls.WriteAsync("WR01"u8.ToArray(), timeout.Token);
+            await link.tls.WriteAsync("WR02"u8.ToArray(), timeout.Token);
             byte[] hello = new byte[4];
             await link.tls.ReadExactlyAsync(hello, timeout.Token);
-            if (!hello.AsSpan().SequenceEqual("WR01"u8)) throw new IOException("Peer version mismatch.");
+            if (!hello.AsSpan().SequenceEqual("WR02"u8)) throw new IOException("Update Window Relay on both PCs.");
             return link;
         }
         catch { link.Dispose(); throw; }
@@ -109,7 +109,7 @@ internal sealed class Link : IDisposable
             Kind.Start => size == 1,
             Kind.Frame => size is > 0 and <= 4_000_000,
             Kind.Input => size == 16,
-            Kind.End or Kind.Shown or Kind.Ping => size == 0,
+            Kind.End or Kind.Shown or Kind.Ping or Kind.Ready => size == 0,
             _ => false
         })) throw new InvalidDataException("Unexpected message.");
     }

@@ -19,6 +19,23 @@ internal static class Windows
         public Box CaretRect;
     }
     [DllImport("user32.dll")] internal static extern nint GetForegroundWindow();
+    [DllImport("user32.dll")] static extern nint GetShellWindow();
+    [DllImport("shell32.dll")] static extern int SHQueryUserNotificationState(out int state);
+
+    // Windows can report exclusive fullscreen directly. Borderless windows
+    // need a geometry check. Never open a handle to the foreground process.
+    internal static bool Fullscreen()
+    {
+        if (SHQueryUserNotificationState(out int state) == 0 && state is 3 or 4) return true;
+        nint w = GetForegroundWindow();
+        if (w == 0 || w == GetShellWindow() || !IsWindowVisible(w) || IsIconic(w)) return false;
+        GetWindowThreadProcessId(w, out uint pid);
+        if (pid == Environment.ProcessId) return false;
+        var name = new StringBuilder(32);
+        GetClassName(w, name, name.Capacity);
+        if (name.ToString() is "WorkerW" or "Progman") return false;
+        return Covers(Frame(w), Screen.FromHandle(w).Bounds);
+    }
     [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint tid, ref GuiInfo info);
     [DllImport("user32.dll")] internal static extern uint GetWindowThreadProcessId(nint w, out uint pid);
     [DllImport("user32.dll")] internal static extern bool IsWindowVisible(nint w);

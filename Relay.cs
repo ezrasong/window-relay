@@ -10,6 +10,21 @@ internal sealed class Relay
     readonly bool control;
     readonly bool park;
     readonly bool receiveOnly;
+    readonly Func<bool> fullscreen;
+    public bool Paused { get; private set; }
+    public void Pause(bool value)
+    {
+        Paused = value;
+        if (value)
+        {
+            cue.Hide();
+            drag = ready = 0;
+            Recall();
+            ReturnViewer();
+        }
+        watch.Interval = value || receiveOnly ? 1000 : 25;
+        status("");
+    }
     readonly System.Windows.Forms.Timer watch = new() { Interval = 25 };
     Viewer? viewer;
     WindowKey? source;
@@ -31,11 +46,12 @@ internal sealed class Relay
     public string? ViewedApp => viewer?.AppName;
     public string? SharedApp => source?.App switch { "code" => "Visual Studio Code", "chrome" => "Google Chrome", _ => null };
     public bool AwaitingFrame => started != 0;
-    public Relay(Control ui, Link link, Edge edge, string[] denied, bool control, bool park, Action<string> status, bool receiveOnly = false)
+    public Relay(Control ui, Link link, Edge edge, string[] denied, bool control, bool park, Action<string> status, bool receiveOnly = false, Func<bool>? fullscreen = null)
     {
         this.ui = ui; this.link = link; this.edge = edge; this.denied = denied;
         this.control = control; this.park = park; this.status = status;
         this.receiveOnly = receiveOnly;
+        this.fullscreen = fullscreen ?? Windows.Fullscreen;
         if (receiveOnly) watch.Interval = 1000;
         watch.Tick += Tick;
     }
@@ -53,7 +69,8 @@ internal sealed class Relay
                 {
                     case Kind.Start:
                         if (p.Id == Guid.Empty || (p.Data[0] & 0xfe) is not (0 or 2)) throw new InvalidDataException();
-                        if (viewer != null || source != null) { await link.Send(Kind.End, p.Id); break; }
+                        if (Paused || viewer != null || source != null || (receiveOnly && fullscreen()))
+                        { await link.Send(Kind.End, p.Id); break; }
                         if (!Windows.Allowed((p.Data[0] & 2) == 0 ? "chrome" : "code", denied))
                         {
                             status("Blocked an incoming window.");
@@ -65,6 +82,10 @@ internal sealed class Relay
                             a => { if (rx != Guid.Empty) _ = link.Send(Kind.Input, rx, a.Pack()); });
                         viewer.FormClosed += (_, _) => ReturnViewer();
                         status("Incoming window. Close it to return.");
+                        await link.Send(Kind.Ready, rx);
+                        break;
+                    case Kind.Ready when p.Id == tx && source != null && capture == null:
+                        BeginCapture(source, tx);
                         break;
                     case Kind.Frame when p.Id == rx && viewer != null:
                         viewer.Display(p.Data);
@@ -74,7 +95,7 @@ internal sealed class Relay
                             await link.Send(Kind.Shown, rx);
                         }
                         break;
-                    case Kind.Shown when p.Id == tx && source != null:
+                    case Kind.Shown when p.Id == tx && source != null && capture != null:
                         if (started == 0) break;
                         started = 0;
                         if (!Windows.Eligible(source)) { Recall("Stopped by window rules."); break; }
@@ -87,7 +108,7 @@ internal sealed class Relay
                         status("Sharing " + source.App + ". Use Return window to bring it back.");
                         break;
                     case Kind.End:
-                        if (p.Id == tx && source != null) Recall("Window returned.", false);
+                        if (p.Id == tx && source != null) Recall(started == 0 ? "Window returned." : "The other PC didn’t accept this window.", false);
                         if (p.Id == rx && viewer != null) ReturnViewer(false);
                         break;
                     case Kind.Input when source != null && p.Id == tx && control && started == 0:
@@ -104,7 +125,12 @@ internal sealed class Relay
     {
         long now = Environment.TickCount64;
         if (now - heartbeat >= 2000) { heartbeat = now; _ = link.Send(Kind.Ping, Guid.Empty); }
-        if (receiveOnly) return;
+        if (Paused) return;
+        if (receiveOnly)
+        {
+            if (viewer != null && fullscreen()) ReturnViewer();
+            return;
+        }
         if (source != null)
         {
             if (!Windows.Eligible(source)) Recall("No longer an eligible window.");
@@ -150,7 +176,7 @@ internal sealed class Relay
 
     public void Share(nint w, Rectangle? restore = null)
     {
-        if (receiveOnly || source != null || viewer != null || !link.Alive) return;
+        if (Paused || receiveOnly || source != null || viewer != null || !link.Alive) return;
         var key = Windows.Identify(w, denied);
         if (key == null) { status("Only restored, allowed Chrome or VS Code windows can move."); return; }
         source = key;
@@ -159,9 +185,14 @@ internal sealed class Relay
         started = Environment.TickCount64;
         status("Waiting for the first frame…");
         _ = link.Send(Kind.Start, id, [(byte)((key.App == "code" ? 2 : 0) + (control ? 1 : 0))]);
+    }
+
+    void BeginCapture(WindowKey key, Guid id)
+    {
+        if (!Windows.Eligible(key)) { Recall("Window no longer available."); return; }
         try
         {
-            capture = new Capture(w, () => Windows.Eligible(key), frame => link.Send(Kind.Frame, id, frame),
+            capture = new Capture(key.Handle, () => Windows.Eligible(key), frame => link.Send(Kind.Frame, id, frame),
                 error => { if (ui.IsHandleCreated && !ui.IsDisposed) ui.BeginInvoke((Action)(() => { if (tx == id) Recall(error); })); });
         }
         catch (Exception ex) { Recall("Cannot start capture. " + ex.Message); }
