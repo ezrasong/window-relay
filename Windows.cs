@@ -1,0 +1,113 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
+
+namespace WindowRelay;
+
+internal enum Edge { Right, Left }
+internal record WindowKey(nint Handle, uint Pid, string App);
+
+internal static class Windows
+{
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct Box { public int L, T, R, B; public Rectangle Rect => Rectangle.FromLTRB(L, T, R, B); }
+    [StructLayout(LayoutKind.Sequential)]
+    struct GuiInfo
+    {
+        public int Size, Flags;
+        public nint Active, Focus, Capture, Menu, Move, Caret;
+        public Box CaretRect;
+    }
+    [DllImport("user32.dll")] internal static extern nint GetForegroundWindow();
+    [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint tid, ref GuiInfo info);
+    [DllImport("user32.dll")] internal static extern uint GetWindowThreadProcessId(nint w, out uint pid);
+    [DllImport("user32.dll")] internal static extern bool IsWindowVisible(nint w);
+    [DllImport("user32.dll")] internal static extern bool IsIconic(nint w);
+    [DllImport("user32.dll")] internal static extern bool IsZoomed(nint w);
+    [DllImport("user32.dll")] internal static extern nint GetAncestor(nint w, int flags);
+    [DllImport("user32.dll")] static extern nint GetWindow(nint w, int relation);
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongW")] static extern int Style(nint w, int index);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(nint w, StringBuilder name, int max);
+    [DllImport("user32.dll")] internal static extern bool GetWindowRect(nint w, out Box box);
+    [DllImport("user32.dll")] internal static extern bool GetClientRect(nint w, out Box box);
+    [DllImport("user32.dll")] internal static extern bool ClientToScreen(nint w, ref Point p);
+    [DllImport("user32.dll")] static extern bool GetWindowDisplayAffinity(nint w, out uint affinity);
+    [DllImport("user32.dll")] internal static extern bool SetWindowPos(nint w, nint after, int x, int y, int cx, int cy, uint flags);
+    [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(nint w, int attr, out Box box, int size);
+    [DllImport("dwmapi.dll", EntryPoint = "DwmGetWindowAttribute")] static extern int Attribute(nint w, int attr, out int value, int size);
+    [DllImport("user32.dll")] static extern short GetAsyncKeyState(int vk);
+
+    public static bool Down(int vk) => GetAsyncKeyState(vk) < 0;
+    public static bool Dragging(out nint hwnd)
+    {
+        GuiInfo g = new() { Size = Marshal.SizeOf<GuiInfo>() };
+        hwnd = 0;
+        if (!GetGUIThreadInfo(0, ref g) || (g.Flags & 2) == 0 || g.Move == 0 || !Down(1)) return false;
+        hwnd = g.Move;
+        return true;
+    }
+
+    public static Rectangle Bounds(nint hwnd)
+        => GetWindowRect(hwnd, out var b) ? b.Rect : Rectangle.Empty;
+
+    public static Rectangle Frame(nint hwnd)
+        => DwmGetWindowAttribute(hwnd, 9, out var f, 16) == 0 ? f.Rect : Bounds(hwnd);
+
+    public static bool Same(WindowKey key) =>
+        GetWindowThreadProcessId(key.Handle, out var pid) != 0 && pid == key.Pid;
+
+    public static bool Covers(Rectangle r, Rectangle monitor) =>
+        r.Left <= monitor.Left + 2 && r.Top <= monitor.Top + 2 &&
+        r.Right >= monitor.Right - 2 && r.Bottom >= monitor.Bottom - 2;
+
+    public static bool AtEdge(Edge edge, Rectangle screen, Point p)
+    {
+        int dist = edge == Edge.Left ? p.X - screen.Left : screen.Right - 1 - p.X;
+        return dist is >= 0 and < 56 && p.Y > screen.Top + 60 && p.Y < screen.Bottom - 60;
+    }
+
+    public static string Normalize(string s) => Path.GetFileNameWithoutExtension(s.Trim()).ToLowerInvariant();
+    public static bool Allowed(string name, IEnumerable<string> denied) =>
+        name is "chrome" or "code" && !denied.Select(Normalize).Contains(name);
+
+    // Positive eligibility only. Never enumerate installed games or inspect their memory.
+    public static WindowKey? Identify(nint w, IEnumerable<string> denied)
+    {
+        if (w == 0 || !BrowserClass(w) || GetWindowThreadProcessId(w, out uint pid) == 0 || pid == Environment.ProcessId) return null;
+        try
+        {
+            using var p = Process.GetProcessById((int)pid);
+            var app = p.ProcessName.ToLowerInvariant();
+            if (!Allowed(app, denied)) return null;
+            WindowKey key = new(w, pid, app);
+            return Eligible(key) ? key : null;
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        { return null; }
+    }
+
+    static bool BrowserClass(nint w)
+    {
+        var c = new StringBuilder(128);
+        return GetClassName(w, c, c.Capacity) > 0 && c.ToString().StartsWith("Chrome_WidgetWin_", StringComparison.Ordinal);
+    }
+
+    public static bool Eligible(WindowKey key)
+    {
+        var w = key.Handle;
+        if (!Same(key) || !IsWindowVisible(w) || IsIconic(w) || IsZoomed(w)
+           || GetAncestor(w, 2) != w || GetWindow(w, 4) != 0) return false;
+        if (Attribute(w, 14, out var cloaked, 4) != 0 || cloaked != 0) return false;
+        if (!GetWindowDisplayAffinity(w, out var affinity) || affinity != 0) return false;
+        int style = Style(w, -16);
+        const int caption = 0x00c00000;
+        if ((style & caption) != caption || (style & 0x40000000) != 0 || (Style(w, -20) & 0x80) != 0) return false;
+        if (!BrowserClass(w)) return false;
+        var rect = Frame(w);
+        return rect.Width is >= 180 and <= 8192 && rect.Height is >= 100 and <= 8192 &&
+            (long)rect.Width * rect.Height <= 18_000_000 && !Screen.AllScreens.Any(s => Covers(rect, s.Bounds));
+    }
+
+    public static bool Move(nint hwnd, Point point) =>
+        SetWindowPos(hwnd, 0, point.X, point.Y, 0, 0, 0x0015 | 0x4000); // no resize, activation, or z-order change
+}
