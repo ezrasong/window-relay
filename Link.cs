@@ -1,0 +1,160 @@
+using System.Buffers.Binary;
+using System.Net;
+using System.Net.NetworkInformation;
+using System.Net.Security;
+using System.Net.Sockets;
+using System.Security.Authentication;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+
+namespace WindowRelay;
+
+internal enum Kind : byte { Start = 1, Frame, Shown, End, Input, Ping }
+internal record Packet(Kind Type, Guid Id, byte[] Data);
+
+internal sealed class Link : IDisposable
+{
+    public const int Port = 47938;
+    const int HeaderSize = 21;
+    readonly TcpClient socket;
+    readonly SslStream tls;
+    readonly SemaphoreSlim writes = new(1, 1);
+    readonly CancellationTokenSource stop = new();
+    int pending;
+    public bool Alive => !stop.IsCancellationRequested;
+    public string PeerAddress => ((IPEndPoint)socket.Client.RemoteEndPoint!).Address.ToString();
+
+    // Each end authenticates the new, short-lived certificate in person before
+    // exchanging application data. Never trust an IP address on its own.
+    Link(TcpClient client)
+    {
+        socket = client;
+        client.NoDelay = true;
+        tls = new SslStream(client.GetStream(), false, (_, cert, _, _) => cert is not null);
+    }
+    public static bool Local(IPAddress address)
+    {
+        var b = address.GetAddressBytes();
+        return b.Length == 4 && (b[0] == 10 || b[0] == 192 && b[1] == 168 || b[0] == 172 && b[1] is >= 16 and <= 31 || IPAddress.IsLoopback(address));
+    }
+    public static IPAddress[] Addresses() => NetworkInterface.GetAllNetworkInterfaces()
+        .Where(n => n.OperationalStatus == OperationalStatus.Up && n.NetworkInterfaceType != NetworkInterfaceType.Loopback)
+        .OrderByDescending(n => n.GetIPProperties().GatewayAddresses.Any(g => g.Address.AddressFamily == AddressFamily.InterNetwork))
+        .ThenByDescending(n => n.NetworkInterfaceType == NetworkInterfaceType.Ethernet)
+        .SelectMany(n => n.GetIPProperties().UnicastAddresses).Select(x => x.Address).Where(Local).Distinct().ToArray();
+
+    public static async Task<Link> Pair(bool host, IPAddress ip, Func<string, Task<bool>> confirm, CancellationToken ct,
+        TaskCompletionSource? ready = null, int port = Port)
+    {
+        if (!Local(ip)) throw new ArgumentException("Use a private IPv4 address.");
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var req = new CertificateRequest("CN=WindowRelay", key, HashAlgorithmName.SHA256);
+        using var tmp = req.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddHours(24));
+        using var cert = new X509Certificate2(tmp.Export(X509ContentType.Pfx));
+        TcpClient client;
+        if (host)
+        {
+            var listener = new TcpListener(ip, port);
+            try { listener.Start(1); ready?.TrySetResult(); client = await listener.AcceptTcpClientAsync(ct); }
+            finally { listener.Stop(); }
+        }
+        else
+        {
+            client = new TcpClient(AddressFamily.InterNetwork);
+            try { await client.ConnectAsync(ip, port, ct); }
+            catch { client.Dispose(); throw; }
+        }
+        if (client.Client.RemoteEndPoint is not IPEndPoint remote || !Local(remote.Address))
+        { client.Dispose(); throw new IOException("Only private IPv4 peers are accepted."); }
+        var link = new Link(client);
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(12));
+            if (host)
+                await link.tls.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
+                {
+                    ServerCertificate = cert,
+                    ClientCertificateRequired = true,
+                    AllowRenegotiation = false,
+                    EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13
+                }, timeout.Token);
+            else
+                await link.tls.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
+                {
+                    TargetHost = "WindowRelay",
+                    ClientCertificates = new X509CertificateCollection { cert },
+                    AllowRenegotiation = false,
+                    EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13
+                }, timeout.Token);
+            var peer = link.tls.RemoteCertificate ?? throw new AuthenticationException("No peer certificate.");
+            if (!link.tls.IsMutuallyAuthenticated) throw new AuthenticationException("Two certificates required.");
+            static string Print(X509Certificate c) => Convert.ToHexString(c.GetCertHash(HashAlgorithmName.SHA256).AsSpan(0, 12));
+            string pair = host ? Print(cert) + "\n" + Print(peer) : Print(peer) + "\n" + Print(cert);
+            timeout.CancelAfter(TimeSpan.FromMinutes(2));
+            if (!await confirm(pair).WaitAsync(timeout.Token)) throw new OperationCanceledException("Pairing declined.");
+            await link.tls.WriteAsync("WR01"u8.ToArray(), timeout.Token);
+            byte[] hello = new byte[4];
+            await link.tls.ReadExactlyAsync(hello, timeout.Token);
+            if (!hello.AsSpan().SequenceEqual("WR01"u8)) throw new IOException("Peer version mismatch.");
+            return link;
+        }
+        catch { link.Dispose(); throw; }
+    }
+
+    static void Validate(Kind type, int size)
+    {
+        if (!(type switch
+        {
+            Kind.Start => size == 1,
+            Kind.Frame => size is > 0 and <= 4_000_000,
+            Kind.Input => size == 16,
+            Kind.End or Kind.Shown or Kind.Ping => size == 0,
+            _ => false
+        })) throw new InvalidDataException("Unexpected message.");
+    }
+
+    public async Task Send(Kind type, Guid id, byte[]? bytes = null)
+    {
+        if (!Alive) return;
+        if (Interlocked.Increment(ref pending) > 96) { Dispose(); return; }
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+            timeout.CancelAfter(5000);
+            var header = new byte[HeaderSize];
+            header[0] = (byte)type;
+            id.TryWriteBytes(header.AsSpan(1));
+            int length = bytes?.Length ?? 0;
+            Validate(type, length);
+            BinaryPrimitives.WriteInt32LittleEndian(header.AsSpan(17), length);
+            await writes.WaitAsync(timeout.Token).ConfigureAwait(false);
+            try
+            {
+                await tls.WriteAsync(header, timeout.Token).ConfigureAwait(false);
+                if (bytes != null) await tls.WriteAsync(bytes, timeout.Token).ConfigureAwait(false);
+            }
+            finally { writes.Release(); }
+        }
+        catch (Exception e) when (e is IOException or OperationCanceledException or ObjectDisposedException or SocketException or InvalidOperationException) { Dispose(); }
+        finally { Interlocked.Decrement(ref pending); }
+    }
+    public async Task<Packet> Read()
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+        timeout.CancelAfter(9000);
+        var header = new byte[HeaderSize];
+        await tls.ReadExactlyAsync(header, timeout.Token);
+        var type = (Kind)header[0];
+        int size = BinaryPrimitives.ReadInt32LittleEndian(header.AsSpan(17));
+        Validate(type, size);
+        byte[] data = new byte[size];
+        if (size != 0) await tls.ReadExactlyAsync(data, timeout.Token);
+        return new Packet(type, new Guid(header.AsSpan(1, 16)), data);
+    }
+    public void Dispose()
+    {
+        if (stop.IsCancellationRequested) return;
+        stop.Cancel(); socket.Dispose(); tls.Dispose();
+    }
+}
