@@ -20,20 +20,20 @@
         <ScrollViewer x:Name="Scroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
             <StackPanel Margin="28,22,28,18" MaxWidth="680">
                 <DockPanel Margin="0,0,0,5">
-                    <Button x:Name="Settings" DockPanel.Dock="Right" Style="{StaticResource Quiet}" Margin="8,0,-8,0">
+                    <Button x:Name="Settings" DockPanel.Dock="Right" Style="{StaticResource Quiet}" AutomationProperties.Name="Settings" Margin="8,0,-8,0">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock Style="{StaticResource Glyph}" Text="&#xE713;" Margin="0,0,7,0"/><TextBlock Text="Settings"/>
                         </StackPanel>
                     </Button>
-                    <Button x:Name="Back" DockPanel.Dock="Left" Style="{StaticResource Quiet}" Margin="-8,0,6,0" Visibility="Collapsed">
+                    <Button x:Name="Back" DockPanel.Dock="Left" Style="{StaticResource Quiet}" AutomationProperties.Name="Back to connection" Margin="-8,0,6,0" Visibility="Collapsed">
                         <TextBlock Style="{StaticResource Glyph}" Text="&#xE72B;"/>
                     </Button>
-                    <TextBlock x:Name="Heading" Style="{StaticResource Title}" Text="Connect PCs"/>
+                    <TextBlock x:Name="Heading" Style="{StaticResource Title}" AutomationProperties.HeadingLevel="Level1" Text="Connect PCs"/>
                 </DockPanel>
                 <TextBlock x:Name="Hint" Foreground="{DynamicResource Secondary}" LineHeight="20" Margin="0,0,0,21"/>
                 <StackPanel x:Name="ConnectPage">
                     <Border Background="{DynamicResource Track}" CornerRadius="8" Padding="3">
-                        <UniformGrid Columns="2">
+                        <UniformGrid Columns="2" KeyboardNavigation.TabNavigation="Once">
                             <RadioButton x:Name="Host" GroupName="Role" IsChecked="True" Content="Host"/>
                             <RadioButton x:Name="Join" GroupName="Role" Content="Join"/>
                         </UniformGrid>
@@ -41,12 +41,12 @@
                     <StackPanel x:Name="Local" Margin="0,19,0,0">
                         <TextBlock FontWeight="SemiBold" Text="This PC’s address" Margin="0,0,0,7"/>
                         <DockPanel Height="40">
-                            <Button x:Name="Copy" DockPanel.Dock="Right" Margin="8,0,0,0" MinWidth="104">
+                            <Button x:Name="Copy" DockPanel.Dock="Right" Margin="8,0,0,0" MinWidth="104" AutomationProperties.Name="Copy IP address">
                                 <StackPanel Orientation="Horizontal">
                                     <TextBlock Style="{StaticResource Glyph}" Text="&#xE8C8;" Margin="0,0,7,0"/><TextBlock x:Name="CopyText" Text="Copy"/>
                                 </StackPanel>
                             </Button>
-                            <Button x:Name="Address" ToolTip="Choose a network adapter" HorizontalContentAlignment="Stretch" Padding="10,6">
+                            <Button x:Name="Address" AutomationProperties.Name="Select this PC’s IP address" ToolTip="Choose a network adapter" HorizontalContentAlignment="Stretch" Padding="10,6">
                                 <DockPanel>
                                     <TextBlock DockPanel.Dock="Right" Style="{StaticResource Glyph}" FontSize="12" Text="&#xE70D;"/>
                                     <TextBlock x:Name="LocalIp" DockPanel.Dock="Left" FontSize="15" FontFamily="Consolas" VerticalAlignment="Center"/>
@@ -59,23 +59,23 @@
                     <StackPanel x:Name="Remote" Visibility="Collapsed" Margin="0,19,0,0">
                         <TextBlock FontWeight="SemiBold" Text="Host address" Margin="0,0,0,7"/>
                         <Grid Height="40">
-                            <TextBox x:Name="Peer" FontFamily="Consolas" FontSize="16" MaxLength="15"/>
+                            <TextBox x:Name="Peer" FontFamily="Consolas" FontSize="16" MaxLength="15" AutomationProperties.Name="Host IPv4 address"/>
                             <TextBlock x:Name="Placeholder" Text="e.g. 192.168.1.24" VerticalAlignment="Center" Foreground="{DynamicResource Secondary}" Margin="13,0" IsHitTestVisible="False"/>
                         </Grid>
                         <TextBlock x:Name="AddressError" Visibility="Collapsed" Style="{StaticResource Note}" Foreground="{DynamicResource Error}"
-                                   Margin="0,6,0,0"/>
+                                   Margin="0,6,0,0" AutomationProperties.LiveSetting="Assertive"/>
                     </StackPanel>
                     <TextBlock FontWeight="SemiBold" Margin="0,24,0,8" Text="Sharing permissions"/>
                     <Border Style="{StaticResource Group}">
                         <StackPanel>
-                            <CheckBox x:Name="Receive" Tag="&#xE896;">
+                            <CheckBox x:Name="Receive" Tag="&#xE896;" AutomationProperties.Name="Receive only" AutomationProperties.HelpText="Only show windows from the other PC. Disable local sharing.">
                                 <StackPanel>
                                     <TextBlock Text="Receive only"/>
                                     <TextBlock Style="{StaticResource Note}" Text="Keep windows on this PC private." Margin="0,2,0,0"/>
                                 </StackPanel>
                             </CheckBox>
                             <Border Style="{StaticResource Separator}" Margin="44,0,14,0"/>
-                            <CheckBox x:Name="Input" Tag="&#xE765;">
+                            <CheckBox x:Name="Input" Tag="&#xE765;" AutomationProperties.Name="Allow remote control" AutomationProperties.HelpText="Allow clicks and typing in the window you share for this session.">
                                 <StackPanel>
                                     <TextBlock Text="Allow remote control"/>
                                     <TextBlock x:Name="InputHint" Style="{StaticResource Note}" Margin="0,2,0,0"/>
@@ -90,7 +90,7 @@
                         <StackPanel>
                             <DockPanel Margin="15,14">
                                 <Border DockPanel.Dock="Right" Background="{DynamicResource Track}" CornerRadius="7" Padding="3" VerticalAlignment="Center">
-                                    <UniformGrid Columns="2" Width="148">
+                                    <UniformGrid Columns="2" Width="148" KeyboardNavigation.TabNavigation="Once">
                                         <RadioButton x:Name="LeftEdge" GroupName="Edge" Content="Left"/>
                                         <RadioButton x:Name="RightEdge" GroupName="Edge" IsChecked="True" Content="Right"/>
                                     </UniformGrid>
@@ -101,7 +101,7 @@
                                 </StackPanel>
                             </DockPanel>
                             <Border Style="{StaticResource Separator}" Margin="15,0"/>
-                            <CheckBox x:Name="Park" Tag="&#xE8A7;" IsChecked="True">
+                            <CheckBox x:Name="Park" Tag="&#xE8A7;" IsChecked="True" AutomationProperties.Name="Move the original aside">
                                 <StackPanel>
                                     <TextBlock Text="Move the original aside"/>
                                     <TextBlock Style="{StaticResource Note}" Text="Bring it back when sharing stops." Margin="0,2,0,0"/>
@@ -162,7 +162,7 @@
                         <StackPanel>
                             <TextBlock x:Name="PairLabel" Style="{StaticResource Note}"/>
                             <DockPanel Margin="0,5,0,0">
-                                <Button x:Name="CopyPending" DockPanel.Dock="Right" Content="Copy address"/>
+                                <Button x:Name="CopyPending" DockPanel.Dock="Right" Content="Copy address" AutomationProperties.Name="Copy host IP address"/>
                                 <TextBlock x:Name="PairAddress" FontSize="25" FontFamily="Consolas" VerticalAlignment="Center"/>
                             </DockPanel>
                         </StackPanel>
@@ -183,7 +183,7 @@
                 </StackPanel>
                 <StackPanel x:Name="Connected" Visibility="Collapsed">
                     <DockPanel Margin="0,0,0,8">
-                        <Button DockPanel.Dock="Right" x:Name="Refresh" Style="{StaticResource Quiet}" Margin="0,0,-8,0">
+                        <Button DockPanel.Dock="Right" x:Name="Refresh" Style="{StaticResource Quiet}" Margin="0,0,-8,0" AutomationProperties.Name="Refresh window list">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Style="{StaticResource Glyph}" Text="&#xE72C;" Margin="0,0,7,0"/><TextBlock Text="Refresh"/>
                             </StackPanel>
@@ -193,7 +193,7 @@
                     <Border Style="{StaticResource Group}" MinHeight="104">
                         <Grid>
                             <ListBox x:Name="Choices" MaxHeight="206" Background="Transparent" BorderThickness="0" Padding="4" Foreground="{DynamicResource Ink}"
-                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="Available windows">
                                 <ListBox.ItemContainerStyle>
                                     <Style TargetType="ListBoxItem">
                                         <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
@@ -241,7 +241,7 @@
                         </StackPanel>
                     </Border>
                 </StackPanel>
-                <TextBlock x:Name="Notice" Visibility="Collapsed" Style="{StaticResource Note}" Margin="0,13,0,0"/>
+                <TextBlock x:Name="Notice" Visibility="Collapsed" Style="{StaticResource Note}" AutomationProperties.LiveSetting="Polite" Margin="0,13,0,0"/>
             </StackPanel>
         </ScrollViewer>
         <Border Grid.Row="1" BorderBrush="{DynamicResource Rule}" BorderThickness="0,1,0,0" Padding="28,16" Background="{DynamicResource Footer}">
@@ -249,7 +249,7 @@
                 <Button x:Name="Primary" DockPanel.Dock="Right" Style="{StaticResource Primary}" Content="Host session"/>
                 <Button x:Name="Secondary" DockPanel.Dock="Right" Margin="0,0,10,0" Visibility="Collapsed" Content="Cancel"/>
                 <Ellipse x:Name="Dot" Width="8" Height="8" Margin="0,0,9,0" Fill="{DynamicResource Secondary}"/>
-                <TextBlock x:Name="Status" Style="{StaticResource Note}" VerticalAlignment="Center" Text="Not connected" Margin="0,0,6,0"/>
+                <TextBlock x:Name="Status" Style="{StaticResource Note}" VerticalAlignment="Center" Text="Not connected" Margin="0,0,6,0" AutomationProperties.LiveSetting="Polite"/>
             </DockPanel>
         </Border>
     </Grid>

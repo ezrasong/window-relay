@@ -1,6 +1,8 @@
 global using System.IO;
 using System.Net;
 using System.Runtime.InteropServices;
+using System.Windows.Automation;
+using System.Windows.Input;
 using Microsoft.Win32;
 using W = System.Windows;
 using Media = System.Windows.Media;
@@ -55,6 +57,8 @@ public partial class PanelView : Ui.UserControl
         CopyPending.Click += (_, _) => CopyAddress();
         Host.Checked += (_, _) => Role();
         Join.Checked += (_, _) => Role();
+        SegmentKeys(Host, Join);
+        SegmentKeys(LeftEdge, RightEdge);
         Receive.Checked += (_, _) => Permissions();
         Receive.Unchecked += (_, _) => Permissions();
         Peer.TextChanged += (_, _) =>
@@ -63,6 +67,16 @@ public partial class PanelView : Ui.UserControl
             AddressFeedback("");
             if (Step == ScreenStep.Connect) Feedback("");
         };
+        Peer.KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Enter && Step == ScreenStep.Connect && !Hosting)
+            { e.Handled = true; Next?.Invoke(); }
+        };
+        PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Escape && Step is ScreenStep.Options or ScreenStep.Pairing or ScreenStep.Verify or ScreenStep.Waiting)
+            { e.Handled = true; Cancel?.Invoke(); }
+        };
         Choices.SelectionChanged += (_, _) => { if (Step == ScreenStep.Choose) Primary.IsEnabled = Choices.SelectedItem != null; };
         Choices.MouseDoubleClick += (_, e) =>
         {
@@ -70,8 +84,27 @@ public partial class PanelView : Ui.UserControl
                 Ui.ItemsControl.ContainerFromElement(Choices, target) is Ui.ListBoxItem)
                 Next?.Invoke();
         };
+        Choices.KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Enter && Step == ScreenStep.Choose && Choices.SelectedItem != null)
+            { e.Handled = true; Next?.Invoke(); }
+        };
         Permissions();
         Present(ScreenStep.Connect);
+    }
+
+    static void SegmentKeys(Ui.RadioButton left, Ui.RadioButton right)
+    {
+        void Navigate(object sender, System.Windows.Input.KeyEventArgs e)
+        {
+            if (Keyboard.Modifiers != ModifierKeys.None || e.Key is not (Key.Left or Key.Right)) return;
+            var option = e.Key == Key.Left ? left : right;
+            option.IsChecked = true;
+            option.Focus();
+            e.Handled = true;
+        }
+        left.PreviewKeyDown += Navigate;
+        right.PreviewKeyDown += Navigate;
     }
 
     internal void Theme(bool dark)
@@ -114,6 +147,7 @@ public partial class PanelView : Ui.UserControl
         LocalIp.Text = address == "" ? "Find a network" : address;
         Adapter.Text = adapter;
         Copy.IsEnabled = address != "";
+        AutomationProperties.SetName(Address, "Choose network adapter. " + address + " " + adapter);
         if (Step == ScreenStep.Connect) Role();
     }
     int copyVersion;
@@ -142,6 +176,7 @@ public partial class PanelView : Ui.UserControl
     {
         AddressError.Text = text;
         Show(AddressError, text != "");
+        AutomationProperties.SetHelpText(Peer, text);
         if (text == "") return;
         Peer.Focus();
         Peer.SelectAll();
