@@ -118,6 +118,31 @@
                         </StackPanel>
                     </Border>
                     <TextBlock Style="{StaticResource Note}" Margin="0,10,0,0" Text="Only these apps can be shared. Maximized, fullscreen and borderless fullscreen windows stay on this PC."/>
+                    <TextBlock FontWeight="SemiBold" Margin="0,20,0,8" Text="Performance"/>
+                    <Border Style="{StaticResource Group}">
+                        <StackPanel>
+                            <StackPanel Margin="15,13">
+                                <TextBlock Text="Frame rate limit (fps)"/>
+                                <Border Background="{DynamicResource Track}" CornerRadius="7" Padding="3" Margin="0,9,0,6">
+                                    <UniformGrid x:Name="Rates" Columns="5" KeyboardNavigation.TabNavigation="Once" AutomationProperties.Name="Frame rate limit">
+                                        <RadioButton GroupName="Rate" Content="30"/>
+                                        <RadioButton GroupName="Rate" Content="60"/>
+                                        <RadioButton GroupName="Rate" Content="120" IsChecked="True"/>
+                                        <RadioButton GroupName="Rate" Content="144"/>
+                                        <RadioButton GroupName="Rate" Content="240"/>
+                                    </UniformGrid>
+                                </Border>
+                                <TextBlock Style="{StaticResource Note}" Text="The lower limit on the two PCs wins. JPEG fallback runs at up to 15 fps."/>
+                            </StackPanel>
+                            <Border Style="{StaticResource Separator}" Margin="15,0"/>
+                            <CheckBox x:Name="PinCpu" Tag="&#xE950;" AutomationProperties.Name="Limit receive-only sessions to one logical processor">
+                                <StackPanel>
+                                    <TextBlock Text="Use one logical processor"/>
+                                    <TextBlock Style="{StaticResource Note}" Margin="0,2,0,0" Text="Applies in receive-only mode. Turn off if the viewer stutters."/>
+                                </StackPanel>
+                            </CheckBox>
+                        </StackPanel>
+                    </Border>
                 </StackPanel>
                 <Viewbox x:Name="Route" Stretch="Uniform" StretchDirection="DownOnly" Margin="0,16,0,32" Visibility="Collapsed">
                     <Grid Width="392" Height="132">

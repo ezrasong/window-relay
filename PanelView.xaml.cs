@@ -35,6 +35,11 @@ public partial class PanelView : Ui.UserControl
     internal ScreenStep Step { get; private set; }
     internal bool Hosting => Host.IsChecked == true;
     internal bool Only => Receive.IsChecked == true;
+    internal int FrameRate
+    {
+        get => int.Parse((string)Rates.Children.OfType<Ui.RadioButton>().First(r => r.IsChecked == true).Content);
+        set => Rates.Children.OfType<Ui.RadioButton>().First(r => (string)r.Content == Video.Rate(value).ToString()).IsChecked = true;
+    }
     internal bool AllowInput => Input.IsChecked == true && !Only;
     internal Edge Side => LeftEdge.IsChecked == true ? Edge.Left : Edge.Right;
     internal string RemoteIp = "";
@@ -60,6 +65,7 @@ public partial class PanelView : Ui.UserControl
         Join.Checked += (_, _) => Role();
         SegmentKeys(Host, Join);
         SegmentKeys(LeftEdge, RightEdge);
+        SegmentKeys(Rates.Children.OfType<Ui.RadioButton>().ToArray());
         Receive.Checked += (_, _) => Permissions();
         Receive.Unchecked += (_, _) => Permissions();
         Peer.TextChanged += (_, _) =>
@@ -94,18 +100,18 @@ public partial class PanelView : Ui.UserControl
         Present(ScreenStep.Connect);
     }
 
-    static void SegmentKeys(Ui.RadioButton left, Ui.RadioButton right)
+    static void SegmentKeys(params Ui.RadioButton[] options)
     {
         void Navigate(object sender, System.Windows.Input.KeyEventArgs e)
         {
             if (Keyboard.Modifiers != ModifierKeys.None || e.Key is not (Key.Left or Key.Right)) return;
-            var option = e.Key == Key.Left ? left : right;
+            int index = Array.IndexOf(options, (Ui.RadioButton)sender);
+            var option = options[Math.Clamp(index + (e.Key == Key.Left ? -1 : 1), 0, options.Length - 1)];
             option.IsChecked = true;
             option.Focus();
             e.Handled = true;
         }
-        left.PreviewKeyDown += Navigate;
-        right.PreviewKeyDown += Navigate;
+        foreach (var option in options) option.PreviewKeyDown += Navigate;
     }
 
     internal void Theme(bool dark)
@@ -287,7 +293,7 @@ public partial class PanelView : Ui.UserControl
             default:
                 bool sending = step == ScreenStep.Share;
                 Heading.Text = step == ScreenStep.Receive ? "Ready to receive" : sending ? "Sharing a window" : "Viewing a window";
-                Hint.Text = step == ScreenStep.Receive ? "This PC’s own windows stay private." : sending ?
+                Hint.Text = step == ScreenStep.Receive ? "Sharing stops when a fullscreen app takes focus." : sending ?
                     "The app keeps running on this PC." : "The app keeps running on the other PC.";
                 LiveName.Text = step == ScreenStep.Receive ? "On the other PC" : app ?? "Remote window";
                 LiveDetail.Text = step == ScreenStep.Receive ? "Select an available window, then choose Share window." :

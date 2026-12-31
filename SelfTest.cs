@@ -116,6 +116,9 @@ internal static class SelfTest
         // Use a detached WPF visual for simulated widths so ElementHost cannot
         // force its actual monitor size back onto the render target.
         var panel = new PanelView();
+        Check(panel.FrameRate == 120 && panel.PinCpu.IsChecked != true, "120 fps default with unrestricted affinity");
+        panel.FrameRate = 144;
+        Check(panel.FrameRate == 144 && Video.Rate(0) == 60, "Frame rate selection and invalid setting fallback");
         panel.SetAddress("192.168.1.24", "Ethernet");
         string prefix = Path.ChangeExtension(resultPath, null)!;
         panel.Theme(true);
@@ -136,6 +139,7 @@ internal static class SelfTest
         panel.Host.IsChecked = true;
         panel.Present(ScreenStep.Options);
         panel.Render(prefix + "-options.png", 1);
+        panel.Render(prefix + "-performance.png", 1, 528, 838);
         panel.Present(ScreenStep.Pairing);
         panel.Render(prefix + "-pending.png", 1);
         panel.Codes("0123456789ABCDEF01234567\nABCDEF0123456789ABCDEF01");
