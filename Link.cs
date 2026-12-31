@@ -6,11 +6,38 @@ using System.Net.Sockets;
 using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using System.Text;
 
 namespace WindowRelay;
 
 internal enum Kind : byte { Start = 1, Frame, Shown, End, Input, Ping, Ready, JpegOnly, Consumed }
 internal record Packet(Kind Type, Guid Id, byte[] Data);
+
+// Only the executable name and the session's control permission cross the
+// network. Never send the window title, path, PID or window handle.
+internal readonly record struct Offer(string App, bool Control)
+{
+    static readonly UTF8Encoding Utf8 = new(false, true);
+    public const int Limit = 1 + 255 * 3;
+    public static bool Valid(string name) => name.Length is > 0 and <= 255 &&
+        name == name.Trim() && name is not ("." or "..") &&
+        name.IndexOfAny(Path.GetInvalidFileNameChars()) < 0 &&
+        !name.Any(c => char.IsControl(c) || char.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.Format);
+    public byte[] Pack()
+    {
+        if (!Valid(App)) throw new InvalidDataException("Invalid app name.");
+        return [(byte)(Control ? 1 : 0), .. Utf8.GetBytes(App)];
+    }
+    public static Offer Read(byte[] data)
+    {
+        if (data.Length is < 2 or > Limit || data[0] > 1) throw new InvalidDataException("Invalid window offer.");
+        string app;
+        try { app = Utf8.GetString(data.AsSpan(1)); }
+        catch (DecoderFallbackException ex) { throw new InvalidDataException("Invalid app name.", ex); }
+        if (!Valid(app)) throw new InvalidDataException("Invalid app name.");
+        return new(app, data[0] == 1);
+    }
+}
 
 internal sealed class Link : IDisposable
 {
@@ -93,10 +120,10 @@ internal sealed class Link : IDisposable
             string pair = host ? Print(cert) + "\n" + Print(peer) : Print(peer) + "\n" + Print(cert);
             timeout.CancelAfter(TimeSpan.FromMinutes(2));
             if (!await confirm(pair).WaitAsync(timeout.Token)) throw new OperationCanceledException("Pairing declined.");
-            await link.tls.WriteAsync("WR02"u8.ToArray(), timeout.Token);
+            await link.tls.WriteAsync("WR03"u8.ToArray(), timeout.Token);
             byte[] hello = new byte[4];
             await link.tls.ReadExactlyAsync(hello, timeout.Token);
-            if (!hello.AsSpan().SequenceEqual("WR02"u8)) throw new IOException("Update Window Relay on both PCs.");
+            if (!hello.AsSpan().SequenceEqual("WR03"u8)) throw new IOException("Update Window Relay on both PCs.");
             return link;
         }
         catch { link.Dispose(); throw; }
@@ -106,7 +133,8 @@ internal sealed class Link : IDisposable
     {
         if (!(type switch
         {
-            Kind.Start or Kind.Ready => size == 1,
+            Kind.Start => size is >= 2 and <= Offer.Limit,
+            Kind.Ready => size == 1,
             Kind.Frame => size is > 0 and <= 4_000_000,
             Kind.Input => size == 16,
             Kind.End or Kind.Shown or Kind.Ping or Kind.JpegOnly or Kind.Consumed => size == 0,

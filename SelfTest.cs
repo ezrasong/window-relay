@@ -230,6 +230,16 @@ internal static class SelfTest
         using var right = u.Result;
         Check(a != null && a == b && a.Split('\n')[0] != a.Split('\n')[1], "Mutual TLS with identical pairing display");
         Guid id = Guid.NewGuid();
+        var offer = new Offer("sample.app 日本", true);
+        await left.Send(Kind.Start, id, offer.Pack());
+        var request = await right.Read();
+        Check(request.Type == Kind.Start && Offer.Read(request.Data) == offer, "Window offer preserves Unicode and dotted app names");
+        foreach (var bad in new byte[][] { [1], [2, 97], [1, 0xff], [1, 47, 97], [0, 0] })
+        {
+            try { Offer.Read(bad); throw new Exception("Invalid window offer accepted"); }
+            catch (InvalidDataException) { }
+        }
+        Check(!Offer.Valid("folder\\app") && !Offer.Valid(new string('a', 256)), "Invalid app paths and oversized offers rejected");
         var input = new ActionData(ActionCode.LeftDown, 12542, 5791);
         await right.Send(Kind.Input, id, input.Pack());
         var p = await left.Read();
