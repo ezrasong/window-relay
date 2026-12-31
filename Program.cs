@@ -5,8 +5,9 @@ static class Program
     static void Main(string[] args)
     {
         ApplicationConfiguration.Initialize();
-        if (args.Length == 2 && args[0] == "--benchmark")
+        if (args.Length == 2 && args[0] is "--benchmark" or "--benchmark-pinned")
         {
+            using var scheduling = new ReceiverScheduling(args[0] == "--benchmark-pinned");
             Environment.ExitCode = Benchmark.Run(args[1]);
             return;
         }

@@ -32,6 +32,7 @@ internal static class Benchmark
             try
             {
                 int frames = 0;
+                int idleFrames = 0;
                 long bytes = 0;
                 string? failure = null;
                 var draw = Task.Run(async () =>
@@ -54,13 +55,13 @@ internal static class Benchmark
                 }
                 using var capture = new Capture(source.Handle, () => true, data => Post(() =>
                 {
-                    if (stop.IsCancellationRequested) return;
-                    viewer.Display(data);
+                    if (stop.IsCancellationRequested) { idleFrames++; return; }
+                    if (!viewer.Display(data)) return;
                     if (!viewer.Visible) viewer.Show();
                     viewer.Update();
                     frames++;
                     bytes += data.Length;
-                }), message => failure = message);
+                }), message => failure = message, 120);
                 await Task.Delay(1500);
                 frames = 0; bytes = 0;
                 var cpu = process.TotalProcessorTime;
@@ -71,7 +72,10 @@ internal static class Benchmark
                 stop.Cancel();
                 await draw;
                 if (failure != null || frames == 0) throw new Exception(failure ?? "No frames");
-                File.WriteAllText(report, $"{frames / seconds:F1} fps, {bytes * 8 / seconds / 1e6:F2} Mbps, {1000 * consumed / frames:F2} CPU ms/frame, {consumed / seconds:F2} CPU cores, {frames} frames in {seconds:F2}s");
+                await Task.Delay(250);
+                idleFrames = 0;
+                await Task.Delay(1000);
+                File.WriteAllText(report, $"GPU video: {viewer.Hardware} {capture.FallbackReason} {frames / seconds:F1} fps, {bytes * 8 / seconds / 1e6:F2} Mbps, {1000 * consumed / frames:F2} CPU ms/frame, {consumed / seconds:F2} CPU cores, {frames} frames in {seconds:F2}s, {idleFrames} frames in 1s still");
                 exit = 0;
             }
             catch (Exception ex) { File.WriteAllText(report, ex.ToString()); }
