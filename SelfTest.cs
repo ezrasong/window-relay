@@ -183,6 +183,19 @@ internal static class SelfTest
     }
     static async Task Tests()
     {
+        using (var process = System.Diagnostics.Process.GetCurrentProcess())
+        {
+            var mask = process.ProcessorAffinity;
+            var priority = process.PriorityClass;
+            using (var scheduling = new ReceiverScheduling(true))
+            {
+                process.Refresh();
+                Check(System.Numerics.BitOperations.PopCount((ulong)(nuint)process.ProcessorAffinity) == 1,
+                    "Pinned session runs on one allowed logical processor");
+            }
+            process.Refresh();
+            Check(process.ProcessorAffinity == mask && process.PriorityClass == priority, "Session restores affinity and priority");
+        }
         try { Video.ReadSize([1, 255, 255, 1, 0, 0, 0, 0, 1, 5]); throw new Exception("Accepted invalid dimensions"); }
         catch (InvalidDataException) { Check(true, "Rejected invalid hardware video dimensions"); }
         Check(Windows.Allowed("chrome", []) && Windows.Allowed("code", []), "Chrome and VS Code allowed");
