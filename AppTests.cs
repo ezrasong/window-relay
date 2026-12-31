@@ -93,8 +93,9 @@ internal static class AppTests
                 if (Windows.Bounds(w).Location != original.Location) throw new Exception("Restoration failed.");
                 await ExerciseRelay(key, original, log);
                 ShowWindowAsync(w, 3); await Task.Delay(450);
-                if (Windows.Eligible(key)) throw new Exception("Maximized window was accepted.");
-                log.Add("PASS  " + key.App + " restored position, then maximized and rejected");
+                bool coversScreen = Screen.AllScreens.Any(s => Windows.Covers(Windows.Frame(w), s.Bounds));
+                if (Windows.Eligible(key) == coversScreen) throw new Exception("Fullscreen bounds check failed after maximize.");
+                log.Add("PASS  " + key.App + " distinguishes maximized work area from fullscreen");
             }
             finally { if (!p.HasExited) p.CloseMainWindow(); }
         }

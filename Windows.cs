@@ -94,13 +94,21 @@ internal static class Windows
         var name = Path.GetFileName(s.Trim().Trim('"')).ToLowerInvariant();
         return name.EndsWith(".exe", StringComparison.Ordinal) ? name[..^4] : name;
     }
+    // Keep the competitive games and Windows shell surfaces out of handoffs.
+    // These names are a safeguard against mistakes, not publisher verification.
+    static readonly HashSet<string> Excluded = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "valorant", "valorant-win64-shipping", "cs2", "r5apex", "r5apex_dx12",
+        "windowrelay", "lockapp", "logonui", "consent", "credentialuibroker",
+        "shellexperiencehost", "startmenuexperiencehost", "searchhost", "textinputhost"
+    };
     public static bool Allowed(string name, IEnumerable<string> denied) =>
-        name is "chrome" or "code" && !denied.Select(Normalize).Contains(name);
+        Offer.Valid(name) && !Excluded.Contains(name) &&
+        !denied.Any(entry => string.Equals(Normalize(entry), name, StringComparison.OrdinalIgnoreCase));
 
-    // Positive eligibility only. Never enumerate installed games or inspect their memory.
     public static WindowKey? Identify(nint w, IEnumerable<string> denied)
     {
-        if (w == 0 || !BrowserClass(w) || GetWindowThreadProcessId(w, out uint pid) == 0 || pid == Environment.ProcessId) return null;
+        if (w == 0 || GetWindowThreadProcessId(w, out uint pid) == 0 || pid == Environment.ProcessId || !AppWindow(w)) return null;
         try
         {
             using var p = Process.GetProcessById((int)pid);
@@ -113,23 +121,22 @@ internal static class Windows
         { return null; }
     }
 
-    static bool BrowserClass(nint w)
+    static bool AppWindow(nint w)
     {
+        if (!IsWindowVisible(w) || IsIconic(w) || GetAncestor(w, 2) != w || GetWindow(w, 4) != 0 ||
+            w == GetShellWindow() || (Style(w, -16) & 0x40000000) != 0 ||
+            (Style(w, -20) & 0x08000080) != 0) return false;
         var c = new StringBuilder(128);
-        return GetClassName(w, c, c.Capacity) > 0 && c.ToString().StartsWith("Chrome_WidgetWin_", StringComparison.Ordinal);
+        return GetClassName(w, c, c.Capacity) > 0 && c.ToString() is not
+            ("Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd" or "#32768" or "tooltips_class32");
     }
 
     public static bool Eligible(WindowKey key)
     {
         var w = key.Handle;
-        if (!Same(key) || !IsWindowVisible(w) || IsIconic(w) || IsZoomed(w)
-           || GetAncestor(w, 2) != w || GetWindow(w, 4) != 0) return false;
+        if (!Same(key) || !AppWindow(w)) return false;
         if (Attribute(w, 14, out var cloaked, 4) != 0 || cloaked != 0) return false;
         if (!GetWindowDisplayAffinity(w, out var affinity) || affinity != 0) return false;
-        int style = Style(w, -16);
-        const int caption = 0x00c00000;
-        if ((style & caption) != caption || (style & 0x40000000) != 0 || (Style(w, -20) & 0x80) != 0) return false;
-        if (!BrowserClass(w)) return false;
         var rect = Frame(w);
         return rect.Width is >= 180 and <= 8192 && rect.Height is >= 100 and <= 8192 &&
             (long)rect.Width * rect.Height <= 18_000_000 && !Screen.AllScreens.Any(s => Covers(rect, s.Bounds));

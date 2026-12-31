@@ -131,10 +131,14 @@ internal static class SelfTest
         panel.Theme(false);
         panel.Render(prefix + "-join.png", 1.25);
         form.LoadPrefs(new Dashboard.Prefs("", "Code.exe,other.exe", 1, true, false));
-        Check(form.View.Chrome.IsChecked == true && form.View.Code.IsChecked == false && form.View.Side == Edge.Left &&
+        Check(Windows.Allowed("chrome", form.Blocked()) && !Windows.Allowed("code", form.Blocked()) && form.View.Side == Edge.Left &&
             form.Blocked().Contains("other.exe"), "Previous block list and edge migrated");
+        form.View.Blocklist.Text = " Test.App.exe, TEST.APP ; another\nMy Player.exe ";
+        Check(form.Blocked().SequenceEqual(new[] { "test.app.exe", "another.exe", "my player.exe" }) &&
+            !Windows.Allowed("test.app", form.Blocked()) && Windows.Allowed("test", form.Blocked()), "Blocklist preserves spaces and dotted names");
+        form.View.Blocklist.Text = "";
         panel.Receive.IsChecked = false;
-        panel.Code.IsChecked = false;
+        panel.Blocklist.Text = "Discord.exe, steam.exe";
         panel.LeftEdge.IsChecked = true;
         panel.Host.IsChecked = true;
         panel.Present(ScreenStep.Options);
@@ -155,10 +159,11 @@ internal static class SelfTest
         panel.Present(ScreenStep.Choose);
         panel.UpdateChoices([]);
         Check(!panel.Primary.IsEnabled && panel.Empty.Visibility == System.Windows.Visibility.Visible, "No eligible windows state");
-        Check(panel.Empty.Text.Contains("Chrome") && !panel.Empty.Text.Contains("VS Code"), "Empty picker suggests only allowed apps");
-        panel.Code.IsChecked = true;
+        Check(panel.Empty.Text.Contains("Blocked apps"), "Empty picker points to blocklist");
         var chrome = new WindowRow(new(1, 1, "chrome"), "Design reference – Google Chrome");
         var code = new WindowRow(new(2, 2, "code"), "README.md – Window Relay – Visual Studio Code");
+        var other = new WindowRow(new(3, 3, "charmap"), "Character Map");
+        Check(other.App == "charmap.exe", "Picker identifies other apps by executable name");
         panel.UpdateChoices([chrome, code]);
         Check(!panel.Primary.IsEnabled && panel.Choices.SelectedIndex == -1, "Sharing requires an explicit selection");
         panel.Choices.SelectedIndex = 0;
@@ -168,6 +173,7 @@ internal static class SelfTest
         Check(!panel.Primary.IsEnabled && panel.Choices.SelectedIndex == -1, "Refresh does not substitute another window");
         panel.UpdateChoices([chrome, code]);
         panel.Choices.SelectedIndex = 0;
+        panel.UpdateChoices([chrome, code, other]);
         panel.Render(prefix + "-choose.png", 1);
         panel.Present(ScreenStep.Share, "Google Chrome");
         panel.Render(prefix + "-sharing.png", 1);
@@ -205,7 +211,8 @@ internal static class SelfTest
         Check(Windows.Allowed("chrome", []) && Windows.Allowed("code", []), "Chrome and VS Code allowed");
         Check(!Windows.Allowed("chrome", ["CHROME.Exe"]) && !Windows.Allowed("code", ["code"]), "Block list takes precedence");
         Check(!Windows.Allowed("valorant", []) && !Windows.Allowed("cs2", []) && !Windows.Allowed("r5apex", []) &&
-            !Windows.Allowed("random", []), "Games and unknown apps rejected");
+            !Windows.Allowed("VALORANT-Win64-Shipping", []) && !Windows.Allowed("r5apex_dx12", []), "Competitive games excluded");
+        Check(Windows.Allowed("charmap", []) && Windows.Allowed("my.app", []) && !Windows.Allowed("charmap", ["CHARMAP.EXE"]), "Other apps follow the executable blocklist");
         var r = new Rectangle(-1920, -100, 1920, 1080);
         Check(Windows.Covers(r, r) && Windows.Covers(Rectangle.Inflate(r, 8, 8), r) &&
             !Windows.Covers(new Rectangle(-1900, 0, 800, 800), r), "Fullscreen and overscan on secondary display");
@@ -248,7 +255,7 @@ internal static class SelfTest
         sample.Show();
         await Task.Delay(180);
         Check(Windows.Bounds(sample.Handle).Width > 100, "Synthetic test window created");
-        Check(Windows.Identify(sample.Handle, []) == null, "Non-browser test process rejected");
+        Check(Windows.Identify(sample.Handle, []) == null, "Relay cannot share itself");
         var first = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
         using (var capture = new Capture(sample.Handle, () => true, bytes => { first.TrySetResult(bytes); return Task.CompletedTask; },
             msg => first.TrySetException(new Exception(msg))))

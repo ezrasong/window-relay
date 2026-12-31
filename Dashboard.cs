@@ -17,7 +17,6 @@ internal sealed class Dashboard : Form
     internal readonly PanelView View = new();
     readonly NotifyIcon tray = new();
     readonly bool preview;
-    readonly List<string> preserved = [];
     CancellationTokenSource? session;
     TaskCompletionSource<bool>? confirmation;
     Relay? relay;
@@ -50,7 +49,7 @@ internal sealed class Dashboard : Form
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
             {
                 View.Receive.IsChecked = true;
-                View.Feedback("Couldn’t load settings. Receive only is on. Check allowed apps in Settings before pairing.", true);
+                View.Feedback("Couldn’t load settings. Receive only is on. Check blocked apps in Settings before pairing.", true);
             }
         }
         View.Next += Advance;
@@ -99,18 +98,20 @@ internal sealed class Dashboard : Form
         View.Receive.IsChecked = p.ReceiveOnly;
         View.FrameRate = p.FrameRate;
         View.PinCpu.IsChecked = p.PinCpu;
-        var denied = (p.Denied ?? "").Split([',', ';'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
-        View.Chrome.IsChecked = Windows.Allowed("chrome", denied);
-        View.Code.IsChecked = Windows.Allowed("code", denied);
-        preserved.Clear();
-        preserved.AddRange(denied.Where(n => Windows.Normalize(n) is not ("chrome" or "code")));
+        View.Blocklist.Text = p.Denied ?? "";
     }
     internal string[] Blocked()
     {
-        List<string> banned = [.. preserved];
-        if (View.Chrome.IsChecked != true) banned.Add("chrome.exe");
-        if (View.Code.IsChecked != true) banned.Add("Code.exe");
-        return banned.ToArray();
+        return View.Blocklist.Text.Split([',', ';', '\n', '\r'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+            .Select(Windows.Normalize).Distinct(StringComparer.OrdinalIgnoreCase).Select(n => n + ".exe").ToArray();
+    }
+    bool CheckBlocklist()
+    {
+        if (Blocked().All(name => Offer.Valid(Windows.Normalize(name)))) return true;
+        View.Present(ScreenStep.Options);
+        View.Feedback("Enter executable names separated by commas. Remove wildcards or empty names.", true);
+        View.Blocklist.Focus();
+        return false;
     }
     void Save()
     {
@@ -118,7 +119,7 @@ internal sealed class Dashboard : Form
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            var p = new Prefs(View.Peer.Text.Trim(), string.Join(",", Blocked()), (int)View.Side,
+            var p = new Prefs(View.Peer.Text.Trim(), string.Join(", ", Blocked()), (int)View.Side,
                 View.Park.IsChecked == true, View.Only, !View.Hosting, View.FrameRate, View.PinCpu.IsChecked == true);
             File.WriteAllText(path, JsonSerializer.Serialize(p));
         }
@@ -187,7 +188,7 @@ internal sealed class Dashboard : Form
     }
     void CancelOrBack()
     {
-        if (View.Step == ScreenStep.Options) { View.Present(ScreenStep.Connect); Save(); View.Settings.Focus(); }
+        if (View.Step == ScreenStep.Options) { if (!CheckBlocklist()) return; View.Present(ScreenStep.Connect); Save(); View.Settings.Focus(); }
         else Stop();
     }
     void Return() { relay?.Recall(); relay?.ReturnViewer(); }
@@ -207,7 +208,7 @@ internal sealed class Dashboard : Form
         var rows = new List<WindowRow>();
         EnumWindows((w, _) =>
         {
-            if (!Windows.IsWindowVisible(w) || Windows.IsIconic(w) || Windows.IsZoomed(w)) return true;
+            if (!Windows.IsWindowVisible(w) || Windows.IsIconic(w)) return true;
             if (Windows.Identify(w, blocked) is { } key)
             {
                 var s = new System.Text.StringBuilder(256);
@@ -272,10 +273,7 @@ internal sealed class Dashboard : Form
                 : "Use the host’s private IPv4 address, such as 192.168.1.24.");
             return;
         }
-        if (View.Chrome.IsChecked != true && View.Code.IsChecked != true)
-        {
-            View.Feedback("Both apps are blocked. Allow at least one app in Settings to connect.", true); return;
-        }
+        if (!CheckBlocklist()) return;
         if (preview) return;
         Save();
         await RunSession(server, ip, Link.Port);
