@@ -183,6 +183,8 @@ internal static class SelfTest
     }
     static async Task Tests()
     {
+        try { Video.ReadSize([1, 255, 255, 1, 0, 0, 0, 0, 1, 5]); throw new Exception("Accepted invalid dimensions"); }
+        catch (InvalidDataException) { Check(true, "Rejected invalid hardware video dimensions"); }
         Check(Windows.Allowed("chrome", []) && Windows.Allowed("code", []), "Chrome and VS Code allowed");
         Check(!Windows.Allowed("chrome", ["CHROME.Exe"]) && !Windows.Allowed("code", ["code"]), "Block list takes precedence");
         Check(!Windows.Allowed("valorant", []) && !Windows.Allowed("cs2", []) && !Windows.Allowed("r5apex", []) &&
@@ -236,12 +238,56 @@ internal static class SelfTest
             viewer.Display(msg.Data);
             Check(viewer.ClientSize.Width > 100, "Viewer decode");
         }
+        if (Video.Installed) await TestVideo(sample);
         sample.Close();
         await left.Send(Kind.End, id);
         Check((await right.Read()).Type == Kind.End, "Return window packet");
         left.Dispose();
         try { await right.Read(); throw new Exception("Unexpected data"); }
         catch (IOException) { Check(true, "Disconnect detection"); }
+    }
+    static async Task TestVideo(SampleWindow sample)
+    {
+        using var viewer = new Viewer("Video test", false, _ => { });
+        var shown = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var capture = new Capture(sample.Handle, () => true, data =>
+        {
+            sample.BeginInvoke(() =>
+            {
+                if (shown.Task.IsCompleted) return;
+                try
+                {
+                    if (!viewer.Display(data)) return;
+                    viewer.Show();
+                    shown.TrySetResult();
+                }
+                catch (Exception e) { shown.TrySetException(e); }
+            });
+            return Task.CompletedTask;
+        }, error => shown.TrySetException(new Exception(error)), 120);
+        for (int i = 0; !shown.Task.IsCompleted && i < 40; i++) { sample.Invalidate(); await Task.Delay(50); }
+        await shown.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        if (!viewer.Hardware) { report.Add("INFO  Hardware video unavailable. Used JPEG."); return; }
+        var pixels = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var readback = new Capture(viewer.Handle, () => true, data =>
+        {
+            using var image = new Bitmap(new MemoryStream(data));
+            var c = image.GetPixel(image.Width / 2, image.Height / 2);
+            if (c.G > 115 && c.B > 100 && c.R < 100) pixels.TrySetResult(true);
+            return Task.CompletedTask;
+        }, error => pixels.TrySetException(new Exception(error)));
+        Check(await pixels.Task.WaitAsync(TimeSpan.FromSeconds(4)), "Direct3D viewer renders the expected test pixels");
+        using var large = new SampleWindow { ClientSize = new Size(2280, 760) };
+        large.Show();
+        var scaled = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var wide = new Capture(large.Handle, () => true, data =>
+        {
+            scaled.TrySetResult(data);
+            return Task.CompletedTask;
+        }, error => scaled.TrySetException(new Exception(error)), 120);
+        var packet = await scaled.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        if (packet[0] == 1) Check(Video.ReadSize(packet).Width == 1920, "GPU scales wide windows before encoding");
+        else report.Add("INFO  Wide window used JPEG. " + wide.FallbackReason);
     }
     sealed class SampleWindow : Form
     {
