@@ -11,7 +11,8 @@ namespace WindowRelay;
 
 internal sealed class Dashboard : Form
 {
-    internal sealed record Prefs(string Peer, string Denied, int Edge, bool Park, bool ReceiveOnly = false, bool Join = false);
+    internal sealed record Prefs(string Peer, string Denied, int Edge, bool Park, bool ReceiveOnly = false, bool Join = false,
+        int FrameRate = 120, bool PinCpu = false);
     static readonly string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WindowRelay", "settings.json");
     internal readonly PanelView View = new();
     readonly NotifyIcon tray = new();
@@ -96,6 +97,8 @@ internal sealed class Dashboard : Form
         else View.RightEdge.IsChecked = true;
         View.Park.IsChecked = p.Park;
         View.Receive.IsChecked = p.ReceiveOnly;
+        View.FrameRate = p.FrameRate;
+        View.PinCpu.IsChecked = p.PinCpu;
         var denied = (p.Denied ?? "").Split([',', ';'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
         View.Chrome.IsChecked = Windows.Allowed("chrome", denied);
         View.Code.IsChecked = Windows.Allowed("code", denied);
@@ -116,7 +119,7 @@ internal sealed class Dashboard : Form
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             var p = new Prefs(View.Peer.Text.Trim(), string.Join(",", Blocked()), (int)View.Side,
-                View.Park.IsChecked == true, View.Only, !View.Hosting);
+                View.Park.IsChecked == true, View.Only, !View.Hosting, View.FrameRate, View.PinCpu.IsChecked == true);
             File.WriteAllText(path, JsonSerializer.Serialize(p));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -293,7 +296,9 @@ internal sealed class Dashboard : Form
             using var link = await Link.Pair(server, ip, Confirm, cancelSession.Token, ready, port);
             if (cancelSession.IsCancellationRequested || exiting) return;
             View.RemoteIp = link.PeerAddress;
-            relay = new Relay(this, link, View.Side, Blocked(), View.AllowInput, View.Park.IsChecked == true, UpdateState, View.Only);
+            using var scheduling = View.Only && !preview ? new ReceiverScheduling(View.PinCpu.IsChecked == true) : null;
+            relay = new Relay(this, link, View.Side, Blocked(), View.AllowInput, View.Park.IsChecked == true, UpdateState, View.Only,
+                frameRate: View.FrameRate);
             UpdateState();
             await relay.Listen(cancelSession.Token);
         }
