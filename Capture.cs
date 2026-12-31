@@ -1,4 +1,5 @@
 using System.Drawing.Imaging;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.WindowsRuntime;
 using global::Windows.Graphics.Capture;
@@ -64,12 +65,26 @@ internal sealed class Capture : IDisposable
     readonly Func<byte[], Task> send;
     readonly Action<string> end;
     readonly SemaphoreSlim arrived = new(0, 1);
+    readonly SemaphoreSlim? credits;
+    readonly int fps;
+    nint encoder;
+    bool software;
+    int pending;
+    internal string? FallbackReason { get; private set; }
+    Task? pump;
+    internal void Acknowledge()
+    {
+        if (credits != null && credits.CurrentCount < 2) credits.Release();
+    }
     readonly CancellationTokenSource stop = new();
     int disposed;
     long next;
-    public Capture(nint hwnd, Func<bool> permitted, Func<byte[], Task> send, Action<string> end)
+    public Capture(nint hwnd, Func<bool> permitted, Func<byte[], Task> send, Action<string> end, int frameRate = 0, bool flowControl = false)
     {
         this.permitted = permitted; this.send = send; this.end = end;
+        fps = Video.Rate(frameRate);
+        software = frameRate == 0 || !Video.Installed;
+        if (flowControl) credits = new SemaphoreSlim(2, 2);
         if (!GraphicsCaptureSession.IsSupported()) throw new NotSupportedException("Window capture unavailable.");
         item = ForWindow(hwnd); size = item.Size;
         ValidateSize(size);
@@ -79,12 +94,27 @@ internal sealed class Capture : IDisposable
             pool = Direct3D11CaptureFramePool.CreateFreeThreaded(device, DirectXPixelFormat.B8G8R8A8UIntNormalized, 2, size);
             session = pool.CreateCaptureSession(item);
             session.IsCursorCaptureEnabled = false;
+            SetUpdateInterval();
             pool.FrameArrived += OnFrame;
             item.Closed += OnClosed;
             session.StartCapture();
-            _ = Task.Run(Pump);
+            pump = Task.Run(Pump);
         }
         catch { Dispose(); throw; }
+    }
+
+    // IGraphicsCaptureSession5 is optional on Windows 10. Request updates
+    // above 60 Hz only when the hardware path can consume them.
+    unsafe void SetUpdateInterval()
+    {
+        var iid = new Guid("67c0ea62-1f85-5061-925a-239be0ac09cb");
+        if (Marshal.QueryInterface(((IWinRTObject)session).NativeObject.ThisPtr, ref iid, out var ptr) < 0) return;
+        try
+        {
+            var put = (delegate* unmanaged[Stdcall]<nint, long, int>)(*(nint**)ptr)[7];
+            _ = put(ptr, software ? 600000 : 10000);
+        }
+        finally { Marshal.Release(ptr); }
     }
 
     void OnClosed(GraphicsCaptureItem sender, object args) => end("Source closed.");
@@ -96,31 +126,38 @@ internal sealed class Capture : IDisposable
 
     void OnFrame(Direct3D11CaptureFramePool sender, object args)
     {
-        try { arrived.Release(); }
-        catch (SemaphoreFullException) { } // One wake-up is enough to drain both frame slots.
+        if (Interlocked.Exchange(ref pending, 1) == 0) arrived.Release();
     }
 
     // Coalesce frame notifications, keeping the final change even when it falls
     // inside the pacing interval. Idle windows have no timer doing screen reads.
     async Task Pump()
     {
+        using var timer = new FrameTimer();
         try
         {
             while (!stop.IsCancellationRequested)
             {
                 await arrived.WaitAsync(stop.Token);
-                var delay = next - Environment.TickCount64;
-                if (delay > 0) await Task.Delay((int)delay, stop.Token);
+                Interlocked.Exchange(ref pending, 0);
+                if (credits != null) await credits.WaitAsync(stop.Token);
+                var delay = next - Stopwatch.GetTimestamp();
+                if (delay > 0) timer.Wait(delay);
+                stop.Token.ThrowIfCancellationRequested();
                 await SendLatest();
             }
         }
         catch (Exception e) { if (Volatile.Read(ref disposed) == 0) end("Capture stopped. " + e.Message); }
+        finally
+        {
+            ResetEncoder();
+        }
     }
 
     async Task SendLatest()
     {
         using var first = pool.TryGetNextFrame();
-        if (first == null) return;
+        if (first == null) { Acknowledge(); return; }
         using var second = pool.TryGetNextFrame();
         var frame = second ?? first;
         if (second != null) first.Dispose();
@@ -130,15 +167,42 @@ internal sealed class Capture : IDisposable
         if (s.Width != size.Width || s.Height != size.Height)
         {
             size = s;
+            ResetEncoder();
             frame.Dispose();
             pool.Recreate(device, DirectXPixelFormat.B8G8R8A8UIntNormalized, 2, s);
+            Acknowledge();
             return;
         }
-        next = Environment.TickCount64 + 65;
+        var now = Stopwatch.GetTimestamp();
+        if (!software)
+        {
+            byte[]? packet = null;
+            try { packet = Video.Compress(ref encoder, frame.Surface, s.Width, s.Height, fps); }
+            catch (Exception e) when (e is InvalidOperationException or DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
+            {
+                FallbackReason = e.Message;
+                software = true;
+            }
+            if (packet != null)
+            {
+                next = now + Stopwatch.Frequency / fps;
+                if (!stop.IsCancellationRequested && permitted()) await send(packet).WaitAsync(stop.Token);
+                return;
+            }
+        }
+        ResetEncoder();
+        next = now + Stopwatch.Frequency / 15;
         using var cpu = await SoftwareBitmap.CreateCopyFromSurfaceAsync(frame.Surface);
         if (Volatile.Read(ref disposed) != 0) return;
         var jpeg = Encode(cpu);
-        if (Volatile.Read(ref disposed) == 0 && permitted()) await send(jpeg);
+        if (Volatile.Read(ref disposed) == 0 && permitted()) await send(jpeg).WaitAsync(stop.Token);
+    }
+
+    void ResetEncoder()
+    {
+        if (encoder == 0) return;
+        Video.FreeEncoder(encoder);
+        encoder = 0;
     }
 
     static byte[] Encode(SoftwareBitmap image)
@@ -170,6 +234,32 @@ internal sealed class Capture : IDisposable
         stop.Cancel();
         item.Closed -= OnClosed;
         if (pool != null) pool.FrameArrived -= OnFrame;
-        session?.Dispose(); pool?.Dispose(); device.Dispose();
+        // Return all frames before closing the pool on its owning thread.
+        pump?.GetAwaiter().GetResult();
+        session?.Dispose();
+        pool?.Dispose();
+        device.Dispose();
+    }
+}
+
+// A local high-resolution wait avoids changing the global Windows timer period.
+internal sealed class FrameTimer : IDisposable
+{
+    [DllImport("kernel32.dll")]
+    static extern Microsoft.Win32.SafeHandles.SafeWaitHandle CreateWaitableTimerExW(nint attributes, nint name, uint flags, uint access);
+    [DllImport("kernel32.dll")]
+    static extern bool SetWaitableTimer(Microsoft.Win32.SafeHandles.SafeWaitHandle timer, ref long due, int period, nint callback, nint arg, bool resume);
+    EventWaitHandle? timer;
+    public void Dispose() => timer?.Dispose();
+    public void Wait(long ticks)
+    {
+        if (timer == null)
+        {
+            var handle = CreateWaitableTimerExW(0, 0, 2, 0x100002);
+            if (handle.IsInvalid) { Thread.Sleep(TimeSpan.FromSeconds((double)ticks / Stopwatch.Frequency)); return; }
+            timer = new EventWaitHandle(false, EventResetMode.AutoReset) { SafeWaitHandle = handle };
+        }
+        long due = -Math.Max(1, ticks * 10000000 / Stopwatch.Frequency);
+        if (SetWaitableTimer(timer.SafeWaitHandle, ref due, 0, 0, 0, false)) timer.WaitOne(100);
     }
 }
