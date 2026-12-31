@@ -6,7 +6,7 @@ using System.Text;
 
 namespace WindowRelay;
 
-// Optional desktop integration test. Only the two newly started, isolated fixture
+// Optional desktop integration test. Only newly started, isolated fixture
 // processes can be targeted. No real browser profile or workspace is opened.
 internal static class AppTests
 {
@@ -99,7 +99,27 @@ internal static class AppTests
             }
             finally { if (!p.HasExited) p.CloseMainWindow(); }
         }
+        await TestCharacterMap(log);
         if (log.Any(x => x.StartsWith("FAIL"))) throw new Exception("Fixture tests failed.");
+    }
+
+    static async Task TestCharacterMap(List<string> log)
+    {
+        using var app = Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "charmap.exe"))
+        { UseShellExecute = false })!;
+        try
+        {
+            for (int i = 0; i < 40 && !app.HasExited && app.MainWindowHandle == 0; i++)
+            { await Task.Delay(125); app.Refresh(); }
+            if (app.HasExited || app.MainWindowHandle == 0) throw new Exception("No isolated Character Map instance.");
+            var w = app.MainWindowHandle;
+            var key = Windows.Identify(w, []);
+            if (key == null || key.Pid != app.Id || key.App != "charmap" || Windows.Identify(w, ["CHARMAP.EXE"]) != null)
+                throw new Exception("Character Map eligibility failed.");
+            log.Add("PASS  Character Map eligibility and sender blocklist");
+            await ExerciseRelay(key, Windows.Bounds(w), log);
+        }
+        finally { if (!app.HasExited) app.CloseMainWindow(); }
     }
 
     static async Task ExerciseRelay(WindowKey key, Rectangle original, List<string> log)
@@ -120,7 +140,8 @@ internal static class AppTests
         ui.CreateControl();
         var host = new Relay(ui, a, Edge.Right, [], false, true, s => log.Add("Host: " + s));
         bool fullscreen = false;
-        var join = new Relay(ui, b, Edge.Left, [], false, true, s => log.Add("Peer: " + s), receiveOnly: true, fullscreen: () => fullscreen);
+        string[] blocked = key.App == "charmap" ? ["CHARMAP.EXE"] : [];
+        var join = new Relay(ui, b, Edge.Left, blocked, false, true, s => log.Add("Peer: " + s), receiveOnly: true, fullscreen: () => fullscreen);
         var taskA = host.Listen(timeout.Token);
         var taskB = join.Listen(timeout.Token);
         try
@@ -131,6 +152,15 @@ internal static class AppTests
             join.Share(key.Handle);
             if (join.Sharing) throw new Exception("Receiver should never send a local window.");
             log.Add("PASS  " + key.App + " outbound capture blocked on a receive-only PC");
+            if (key.App == "charmap")
+            {
+                host.Share(key.Handle);
+                for (int i = 0; i < 40 && host.Sharing; i++) await Task.Delay(25);
+                if (host.Sharing || join.Viewing || Windows.Bounds(key.Handle).Location != original.Location)
+                    throw new Exception("Receiver accepted a blocked app.");
+                log.Add("PASS  Receiver rejected a blocked Character Map offer");
+                blocked[0] = "other.exe";
+            }
             if (key.App == "chrome")
             {
                 foreach (bool manual in new[] { true, false })
@@ -159,11 +189,13 @@ internal static class AppTests
                 throw new Exception("No visible handoff for " + key.App);
             log.Add("INFO  " + key.App + (join.HardwareViewing ? " Direct3D video" : " JPEG"));
             if (key.App == "chrome") fullscreen = true;
+            else if (key.App == "charmap") join.ReturnViewer();
             else b.Dispose(); // drop the link with a parked VS Code window
             for (int i = 0; i < 70 && (host.Sharing || Windows.Bounds(key.Handle).Location != original.Location); i++) await Task.Delay(60);
             if (host.Sharing || Windows.Bounds(key.Handle).Location != original.Location)
                 throw new Exception("Window failed to return after handoff.");
-            log.Add("PASS  " + key.App + " viewer with automatic restore on " + (key.App == "chrome" ? "simulated fullscreen" : "link loss"));
+            log.Add("PASS  " + key.App + " viewer with automatic restore on " +
+                (key.App switch { "chrome" => "simulated fullscreen", "charmap" => "return", _ => "link loss" }));
         }
         finally
         {
