@@ -1,11 +1,11 @@
 # Window Relay
 
-Share one live Chrome or Visual Studio Code window between two Windows PCs on a private network. The app runs on its original PC, so open tabs, unsaved edits and terminals stay in place. The other PC gets a streamed view with optional mouse and keyboard control.
+Share one live desktop app window between two Windows PCs on a private network. The app runs on its original PC, so open tabs, unsaved edits and terminals stay in place. The other PC gets a streamed view with optional mouse and keyboard control.
 
 **Windows x64 preview · 0.3** · Both PCs must stay awake. You can use [Mouse Without Borders](https://learn.microsoft.com/windows/powertoys/mouse-without-borders) to move your pointer between PCs. Window Relay pairs separately and never needs your PowerToys security key.
 
 <p>
-  <img src="docs/choose.png" width="48%" alt="Choosing a Chrome or VS Code window for view-only sharing">
+  <img src="docs/choose.png" width="48%" alt="Choosing between Chrome, Visual Studio Code and Windows Character Map">
   <img src="docs/sharing.png" width="48%" alt="Sharing Chrome with a PC on the left, with a button to return the window">
 </p>
 
@@ -15,7 +15,7 @@ Share one live Chrome or Visual Studio Code window between two Windows PCs on a 
 
 ### Choose what to share
 
-- On each PC, open **Settings**. Set **Drop edge** to the side facing the other display. Under **Allowed apps**, turn off any app you want to block for sending and receiving. Choose **Done**.
+- On each PC, open **Settings**. Set **Drop edge** to the side facing the other display. Under **Blocked apps**, enter the executable names to exclude, such as `Discord.exe, steam.exe`. Use commas or line breaks. Choose **Done**. The blocklist on either PC can prevent sharing. Names are case-insensitive and the `.exe` suffix is optional.
 - On a gaming PC, enable **Receive only** to disable local window sharing and drag detection. Leave it off for two-way sharing.
 - Sessions start with remote control off. To let the other PC click and type, enable **Allow remote control** on the PC that owns the window. This resets on disconnect. **Only grant access to a fully trusted PC.** Someone who can type in VS Code can also use its terminal.
 
@@ -37,11 +37,11 @@ Each connection uses fresh certificates for Transport Layer Security (TLS). Comp
 
 ## Share and return a window
 
-Restore Chrome or VS Code to a normal window. Choose it under **Available windows** and select **Share window**. Use **Refresh** if the window is missing.
+Choose a desktop window under **Available windows** and select **Share window**. If a window is missing, exit fullscreen and select **Refresh**. An ordinary maximized window that leaves room for the taskbar can be shared from the list. It stays visible on its original PC. Restore it first if you want to drag it or move the original aside.
 
 To share by dragging, move the title bar to your configured drop edge. **Release on the green strip before your pointer crosses to the other PC.** The drop area extends 56 physical pixels from the edge, excluding the top and bottom 60 pixels. Then move your pointer across with Mouse Without Borders. If Windows Snap or the mouse switch takes over, use the window list.
 
-The viewer opens without taking focus. Click inside to interact if remote control is enabled. Resize the viewer to scale the image. Once the viewer confirms the first frame, the sender moves the original almost entirely off the desktop. To leave it in place, turn off **Move the original aside** before pairing.
+The viewer opens without taking focus. Click inside to interact if remote control is enabled. Resize the viewer to scale the image. Once the viewer confirms the first frame, the sender moves a restored original almost entirely off the desktop. To leave it in place, turn off **Move the original aside** before pairing.
 
 To return the window, choose **Return window** on either PC or close the viewer using its **outer** title bar. With drag detection enabled you can also drag the outer title bar to the drop edge. Clicking a close button inside the streamed picture can close the real app.
 
@@ -53,7 +53,8 @@ To return the window, choose **Return window** on either PC or close the viewer 
 
 ## Limits and privacy
 
-- Only one window can be shared at a time. Only restored top-level Chrome and VS Code windows are eligible. Maximized, minimized, hidden, capture-protected, fullscreen, borderless fullscreen and owned windows are excluded. Process name and window class checks do not verify publisher identity.
+- Share one visible, top-level app window at a time. Fullscreen and borderless fullscreen windows covering a monitor, minimized or hidden windows, capture-protected content, tool windows, owned dialogs and system shell surfaces are excluded. Some custom windows or unusually large or small windows may be unavailable.
+- Built-in exclusions include known VALORANT, Apex Legends and CS2 executable names. Add other games and sensitive apps to **Blocked apps** before pairing. The peer receives the executable name to check the offer before capture starts. Names are supplied by the sender and do not verify publisher identity.
 - Sharing includes **everything displayed in the selected window**, including tabs or projects opened later. Return the window before opening sensitive material. There is no desktop capture fallback, audio transport, clipboard forwarding, autostart or Windows service.
 - [Windows Graphics Capture](https://learn.microsoft.com/windows/win32/api/windows.graphics.capture.interop/nf-windows-graphics-capture-interop-igraphicscaptureiteminterop-createforwindow) supplies frames to the NVIDIA hardware encoder (NVENC). The receiver uses Windows Media Foundation and Direct3D 11 for H.264 playback. Video is limited to 1920 × 1200 with up to two frames in flight. Missing or unsupported acceleration can fall back to CPU JPEG at up to 15 fps. Large or animated windows still consume CPU, GPU and network bandwidth.
 - Input supports basic clicks, scrolling, printable text and navigation keys. Separate popups, shortcuts, input methods, focus and terminal editing may behave differently from local use.
@@ -72,11 +73,11 @@ Get-Content .\dist\smoke.log
 if ($test.ExitCode -ne 0) { throw 'Window Relay tests failed' }
 ```
 
-The smoke test uses a generated window, two local dashboards and TLS over localhost. It renders both dashboard themes at multiple display scales. Replace `--self-test` with `--app-test` to test Chrome and VS Code installed under Program Files. It opens isolated profiles with local test files. Reports, screenshots and fixture directories stay beside the log. Gesture tests use simulated coordinates and leave the physical pointer alone.
+The smoke test uses a generated window, two local dashboards and TLS over localhost. It renders both dashboard themes at multiple display scales. Replace `--self-test` with `--app-test` to test Chrome and VS Code installed under Program Files and Windows Character Map. It opens isolated profiles with local test files. Reports, screenshots and fixture directories stay beside the log. Gesture tests use simulated coordinates and leave the physical pointer alone.
 
 To compare CPU scheduling, use `--benchmark` and `--benchmark-pinned` in place of `--self-test` with different log names. Each run draws a synthetic moving window and measures local capture, encoding and viewer presentation at a 120 fps cap. Both modes use below-normal priority. Pinning applies to the whole test process, including the source. CPU cost includes drawing the test scene. These measurements exclude the network and do not measure game FPS or input latency.
 
-**Validation scope.** Local tests cover capture, pairing, filtering, restoration and simulated fullscreen transitions. Physical two-PC handoff and game compatibility remain unverified. Before regular use, pair both PCs, share a disposable window, check typing in a harmless document and confirm the original returns after closing the viewer and after disconnecting. Check that a blocked app and a maximized window stay local.
+**Validation scope.** Local tests cover capture, pairing, filtering, restoration and simulated fullscreen transitions. Physical two-PC handoff and game compatibility remain unverified. Before regular use, pair both PCs, share a disposable window, check typing in a harmless document and confirm the original returns after closing the viewer and after disconnecting. Check that a blocked app and both fullscreen modes stay local.
 
 ## Relationship to PowerToys
 
