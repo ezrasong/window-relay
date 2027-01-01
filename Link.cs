@@ -10,7 +10,7 @@ using System.Text;
 
 namespace WindowRelay;
 
-internal enum Kind : byte { Start = 1, Frame, Shown, End, Input, Ping, Ready, JpegOnly, Consumed }
+internal enum Kind : byte { Start = 1, Frame, Shown, End, Input, Ping, Ready, JpegOnly, Consumed, Catalog, Pick, Selected }
 internal record Packet(Kind Type, Guid Id, byte[] Data);
 
 // Only the executable name and the session's control permission cross the
@@ -120,10 +120,10 @@ internal sealed class Link : IDisposable
             string pair = host ? Print(cert) + "\n" + Print(peer) : Print(peer) + "\n" + Print(cert);
             timeout.CancelAfter(TimeSpan.FromMinutes(2));
             if (!await confirm(pair).WaitAsync(timeout.Token)) throw new OperationCanceledException("Pairing declined.");
-            await link.tls.WriteAsync("WR03"u8.ToArray(), timeout.Token);
+            await link.tls.WriteAsync("WR04"u8.ToArray(), timeout.Token);
             byte[] hello = new byte[4];
             await link.tls.ReadExactlyAsync(hello, timeout.Token);
-            if (!hello.AsSpan().SequenceEqual("WR03"u8)) throw new IOException("Update Window Relay on both PCs.");
+            if (!hello.AsSpan().SequenceEqual("WR04"u8)) throw new IOException("Update Window Relay on both PCs.");
             return link;
         }
         catch { link.Dispose(); throw; }
@@ -133,7 +133,9 @@ internal sealed class Link : IDisposable
     {
         if (!(type switch
         {
-            Kind.Start => size is >= 2 and <= Offer.Limit,
+            Kind.Catalog => size is >= 1 and <= WindowEntry.MaxBytes,
+            Kind.Pick => size == 16,
+            Kind.Start or Kind.Selected => size is >= 2 and <= Offer.Limit,
             Kind.Ready => size == 1,
             Kind.Frame => size is > 0 and <= 4_000_000,
             Kind.Input => size == 16,

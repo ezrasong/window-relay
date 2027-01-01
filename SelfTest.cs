@@ -247,6 +247,28 @@ internal static class SelfTest
             catch (InvalidDataException) { }
         }
         Check(!Offer.Valid("folder\\app") && !Offer.Valid(new string('a', 256)), "Invalid app paths and oversized offers rejected");
+        var catalog = new WindowCatalog();
+        var one = new WindowKey(1, 22, "discord");
+        var two = new WindowKey(2, 22, "discord");
+        Check(catalog.Refresh([one, two], true).Length == 0, "No Alt+Tab disclosure by default");
+        catalog.Toggle(one);
+        var entry = catalog.Refresh([one, two], true).Single();
+        Check(catalog.Resolve(entry.Token) == one && !catalog.Contains(two), "Only the approved window is selectable");
+        var packed = WindowEntry.Encode([entry]);
+        await left.Send(Kind.Catalog, Guid.Empty, packed);
+        var list = await right.Read();
+        Check(list.Type == Kind.Catalog && WindowEntry.Decode(list.Data).Single() == entry, "Alt+Tab entry over TLS");
+        foreach (var bad in new byte[][] { [], [25], packed[..^1], [.. packed, 1], WindowEntry.Encode([entry, entry]) })
+        {
+            try { WindowEntry.Decode(bad); throw new Exception("Invalid Alt+Tab entry accepted"); }
+            catch (InvalidDataException) { }
+        }
+        catalog.Refresh([two], false);
+        Check(catalog.Resolve(entry.Token) == null, "Closed windows revoke old selection tokens");
+        catalog.SetAll(true);
+        var both = catalog.Refresh([one, two], false);
+        Check(both.Length == 2 && both[0].Token != both[1].Token && !both[0].Offer.Control,
+            "Multiple windows of the same app have separate view-only entries");
         var input = new ActionData(ActionCode.LeftDown, 12542, 5791);
         await right.Send(Kind.Input, id, input.Pack());
         var p = await left.Read();
