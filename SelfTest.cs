@@ -45,6 +45,17 @@ internal static class SelfTest
         Check(Dashboard.SignInCommand(@"D:\Apps\Window Relay\WindowRelay.exe") ==
             "\"D:\\Apps\\Window Relay\\WindowRelay.exe\" --tray", "Sign-in launches the quoted executable in the tray");
         const string mac = "02-1A-2B-3C-4D-5E";
+        var adapter = Guid.NewGuid();
+        var boot = BootWake.Script(adapter.ToString(), mac);
+        Check(boot.Contains(adapter.ToString("B")) && boot.Contains(string.Join(",", WakeLan.Packet(mac))),
+            "Boot wake uses the selected adapter and the same magic packet");
+        try { BootWake.Script("bad adapter", mac); throw new Exception("Invalid boot adapter accepted"); }
+        catch (ArgumentException) { Check(true, "Boot wake requires a typed adapter GUID"); }
+        using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
+        var task = BootWake.Registration(boot, identity.User!);
+        Check(task.Contains("-AtStartup") && task.Contains("S-1-5-19") && task.Contains("-RunLevel Limited") &&
+            !task.Contains("WindowRelay.exe") && BootWake.Registration(null, identity.User!).Contains("Unregister-ScheduledTask"),
+            "Boot task uses Local Service and can be removed independently of the app path");
         Check(WakeLan.Normalize("02:1a:2b:3c:4d:5e") == mac && WakeLan.Normalize(" 021a2b3c4d5e ") == mac,
             "Wake accepts Windows, colon and plain MAC formats");
         Check(new[] { "", "00-00-00-00-00-00", "ff:ff:ff:ff:ff:ff", "011A2B3C4D5E", "02:1A-2B:3C:4D:5E",
@@ -98,6 +109,11 @@ internal static class SelfTest
         Press(a.WakeTest);
         Check(a.WakeNotice.Text.Contains("other PC") && a.Step == ScreenStep.Options, "Wake setup rejects a local address");
         a.WakeTarget.Text = "02:11:22:33:44:55";
+        a.AutoWake.IsChecked = true;
+        Check(a.BootWake.IsEnabled && a.BootWake.IsChecked != true, "Boot wake needs separate opt-in");
+        a.BootWake.IsChecked = true;
+        a.AutoWake.IsChecked = false;
+        Check(!a.BootWake.IsEnabled && a.BootWake.IsChecked != true, "Disabling automatic wake clears the boot task option");
         a.AutoWake.IsChecked = true;
         PressKey(a.Back, System.Windows.Input.Key.Escape);
         Check(a.Step == ScreenStep.Connect, "Escape closes settings");

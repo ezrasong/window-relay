@@ -183,6 +183,13 @@
                                     <TextBlock Style="{StaticResource Note}" Margin="0,2,0,0" Text="Start Window Relay in the tray at Windows sign-in. Send a wake request at launch and on resume. Pairing still needs approval."/>
                                 </StackPanel>
                             </CheckBox>
+                            <Border Style="{StaticResource Separator}" Margin="44,0,14,0"/>
+                            <CheckBox x:Name="BootWake" Tag="&#xE945;" AutomationProperties.Name="Wake before Windows sign-in">
+                                <StackPanel>
+                                    <TextBlock Text="Wake before Windows sign-in"/>
+                                    <TextBlock Style="{StaticResource Note}" Margin="0,2,0,0" Text="Send as soon as Ethernet is ready during startup. Changing this scheduled task requires administrator approval."/>
+                                </StackPanel>
+                            </CheckBox>
                         </StackPanel>
                     </Border>
                 </StackPanel>

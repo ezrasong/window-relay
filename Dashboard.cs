@@ -107,6 +107,7 @@ internal sealed partial class Dashboard : Form
         wake = p.Wake is { } w && !string.IsNullOrWhiteSpace(w.Adapter) && WakeLan.Normalize(w.Target) != "" ? w : null;
         View.WakeTarget.Text = wake?.Target ?? "";
         View.AutoWake.IsChecked = wake?.Automatic == true;
+        View.BootWake.IsChecked = wake?.Boot == true && wake.Automatic;
         wakeAdapter = wake?.Adapter;
         View.Present(ScreenStep.Connect);
     }
@@ -202,23 +203,41 @@ internal sealed partial class Dashboard : Form
             default: Stop(); break;
         }
     }
-    void CancelOrBack()
+    bool saving;
+    async void CancelOrBack()
     {
+        if (saving) return;
         if (View.Step == ScreenStep.Options)
         {
             var previous = wake;
             if (!CheckBlocklist() || !ApplyWake()) return;
-            if (!Save()) { wake = previous; return; }
-            if (!preview && (wake?.Automatic == true || previous?.Automatic == true))
+            if (!preview)
             {
-                try { UpdateSignIn(wake?.Automatic == true); }
-                catch (Exception e) when (e is UnauthorizedAccessException or IOException or System.Security.SecurityException)
+                bool changed = BootChanged(previous, wake);
+                bool signIn = wake?.Automatic == true || previous?.Automatic == true;
+                saving = true;
+                View.IsEnabled = false;
+                try
+                {
+                    if (!Save()) { wake = previous; return; }
+                    if (signIn) UpdateSignIn(wake?.Automatic == true);
+                    if (changed) await BootWake.Update(wake);
+                }
+                catch (Exception e) when (e is UnauthorizedAccessException or IOException or System.Security.SecurityException
+                    or System.ComponentModel.Win32Exception or InvalidOperationException or ArgumentException)
                 {
                     wake = previous;
                     Save();
-                    WakeFeedback("Couldn’t change Windows startup. Check permissions and the app location.", true);
+                    if (signIn)
+                    {
+                        try { UpdateSignIn(previous?.Automatic == true); }
+                        catch (Exception) { WakeFeedback("Check Window Relay in Windows Startup Apps. Couldn’t restore sign-in settings.", true); return; }
+                    }
+                    WakeFeedback(changed ? "Boot task unchanged. Approve the administrator prompt or undo the change." :
+                        "Couldn’t change Windows startup. Check permissions and the app location.", true);
                     return;
                 }
+                finally { saving = false; View.IsEnabled = true; }
             }
             View.Present(ScreenStep.Connect);
             View.Settings.Focus();
@@ -382,6 +401,7 @@ internal sealed partial class Dashboard : Form
     }
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
+        if (saving && e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; return; }
         exiting = true; Stop(); Save();
         base.OnFormClosing(e);
     }

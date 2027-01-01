@@ -9,7 +9,7 @@ namespace WindowRelay;
 
 internal sealed partial class Dashboard
 {
-    internal sealed record WakeSettings(string Adapter, string Target, bool Automatic);
+    internal sealed record WakeSettings(string Adapter, string Target, bool Automatic, bool Boot = false);
     WakeSettings? wake;
     string? wakeAdapter;
     int wakeGeneration;
@@ -32,6 +32,8 @@ internal sealed partial class Dashboard
         View.WakeAdapter.Click += (_, _) => SelectWakeAdapter(true);
         View.WakeNow.Click += (_, _) => WakeNow();
         View.WakeTest.Click += (_, _) => WakeNow();
+        View.AutoWake.Checked += (_, _) => WakeControls();
+        View.AutoWake.Unchecked += (_, _) => WakeControls();
         View.WakeTarget.TextChanged += (_, _) =>
         {
             View.WakeNotice.Visibility = Visibility.Collapsed;
@@ -45,6 +47,8 @@ internal sealed partial class Dashboard
         bool valid = WakeLan.Normalize(View.WakeTarget.Text) != "";
         View.WakeTest.IsEnabled = View.AutoWake.IsEnabled = valid;
         if (!valid) View.AutoWake.IsChecked = false;
+        View.BootWake.IsEnabled = valid && View.AutoWake.IsChecked == true;
+        if (!View.BootWake.IsEnabled) View.BootWake.IsChecked = false;
     }
 
     WakeLan[] WakeAdapters()
@@ -106,7 +110,7 @@ internal sealed partial class Dashboard
         if (mac == "") WakeFeedback("Enter a MAC address such as 02-1A-2B-3C-4D-5E, or clear the field.", true);
         else if (wakeAdapter == null) WakeFeedback("Choose an Ethernet adapter first.", true);
         else if (WakeAdapters().Any(a => a.Mac == mac)) WakeFeedback("Use the other PC’s address, not this PC’s.", true);
-        else return new(wakeAdapter, mac, View.AutoWake.IsChecked == true);
+        else return new(wakeAdapter, mac, View.AutoWake.IsChecked == true, View.BootWake.IsChecked == true);
         View.WakeTarget.Focus();
         return null;
     }
@@ -121,6 +125,10 @@ internal sealed partial class Dashboard
         View.WakeTarget.Text = wake?.Target ?? "";
         return true;
     }
+
+    static bool BootChanged(WakeSettings? old, WakeSettings? next) =>
+        (old?.Boot == true || next?.Boot == true) &&
+        (old?.Boot != next?.Boot || old?.Adapter != next?.Adapter || old?.Target != next?.Target);
 
     void WakeNow()
     {
