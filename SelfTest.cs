@@ -26,6 +26,7 @@ internal static class SelfTest
                 TestWakeLan();
                 TestShutdownSignal();
                 await TestPowerSync();
+                await TestDiscovery();
                 await TestRememberedPC();
                 await Tests();
                 if (fixtures)
@@ -85,6 +86,38 @@ internal static class SelfTest
         var sender = new IPEndPoint(IPAddress.Any, 0);
         Check(receiver.Receive(ref sender).SequenceEqual(WakeLan.Packet(mac)) && sender.Address.Equals(route.Local),
             "Wake sends one complete datagram from the selected adapter on loopback");
+    }
+    static async Task TestDiscovery()
+    {
+        var old = IPAddress.Parse("192.168.1.10");
+        var wired = new LanRoute("eth", "Ethernet", IPAddress.Parse("192.168.1.18"), 24, IPAddress.Parse("192.168.1.255"));
+        var other = new LanRoute("wifi", "Wi-Fi", IPAddress.Parse("10.0.0.5"), 24, IPAddress.Parse("10.0.0.255"));
+        Check(wired.Contains(old) && !wired.Contains(other.Local) && !wired.Contains(wired.Local) &&
+            !wired.Contains(wired.Broadcast) && !wired.Contains(IPAddress.Loopback), "Discovery stays on the local subnet");
+        Check(LanRoute.Host([other, wired], null, old) == wired &&
+            LanRoute.Host([other, wired], "eth", other.Local) == wired && LanRoute.Host([other], "eth", old) == null,
+            "Follow DHCP changes on the selected adapter and migrate address-only profiles");
+        var hash = new byte[32];
+        var request = Discovery.Query(true);
+        Check(Discovery.Reply(request, null) == null && Discovery.Reply(Discovery.Query(false), hash) == null &&
+            Discovery.Reply(request[..19], hash) == null && Discovery.Reply([.. request, 1], hash) == null &&
+            !Discovery.Reply(request, hash)!.SequenceEqual(Discovery.Reply(Discovery.Query(true), hash)!),
+            "Discovery separates first pairing from remembered PCs and rejects malformed or stale probes");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        foreach (var identity in new byte[]?[] { null, hash })
+        {
+            using var host = Discovery.Advertise(LanRoute.Loopback, identity, 0)!;
+            int port = ((IPEndPoint)host.Client.LocalEndPoint!).Port;
+            Check(await Discovery.Find([LanRoute.Loopback], identity, timeout.Token, port) is { } found &&
+                found.Equals(IPAddress.Loopback), identity == null ? "Find a host for first pairing" : "Find the remembered host over UDP");
+            Check(await Discovery.Find([LanRoute.Loopback], Enumerable.Repeat((byte)1, 32).ToArray(), timeout.Token, port, 120) == null,
+                "Ignore discovery replies from an unrelated host");
+            using var cancel = new CancellationTokenSource();
+            var search = Discovery.Find([LanRoute.Loopback], new byte[31], cancel.Token, port);
+            cancel.Cancel();
+            try { await search; throw new Exception("Search ignored cancellation"); }
+            catch (OperationCanceledException) { Check(true, "Cancel discovery while waiting for a peer"); }
+        }
     }
     static async Task TestRememberedPC()
     {
