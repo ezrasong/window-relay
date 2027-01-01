@@ -25,6 +25,7 @@
                             <TextBlock Style="{StaticResource Glyph}" Text="&#xE713;" Margin="0,0,7,0"/><TextBlock Text="Settings"/>
                         </StackPanel>
                     </Button>
+                    <Button x:Name="WakeNow" DockPanel.Dock="Right" Content="Wake PC" Visibility="Collapsed" ToolTip="Wake the other PC over Ethernet"/>
                     <Button x:Name="Back" DockPanel.Dock="Left" Style="{StaticResource Quiet}" AutomationProperties.Name="Back to connection" Margin="-8,0,6,0" Visibility="Collapsed">
                         <TextBlock Style="{StaticResource Glyph}" Text="&#xE72B;"/>
                     </Button>
@@ -149,6 +150,37 @@
                                 <StackPanel>
                                     <TextBlock Text="Use one logical processor"/>
                                     <TextBlock Style="{StaticResource Note}" Margin="0,2,0,0" Text="Applies in receive-only mode. Turn off if the viewer stutters."/>
+                                </StackPanel>
+                            </CheckBox>
+                        </StackPanel>
+                    </Border>
+                    <TextBlock FontWeight="SemiBold" Margin="0,20,0,8" Text="Wake-on-LAN"/>
+                    <Border Style="{StaticResource Group}">
+                        <StackPanel>
+                            <StackPanel Margin="15,13">
+                                <TextBlock Text="This PC’s Ethernet address"/>
+                                <Button x:Name="WakeAdapter" Margin="0,7,0,0" HorizontalContentAlignment="Stretch" Padding="10,7"
+                                        AutomationProperties.Name="Select Ethernet adapter for wake requests">
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Right" Style="{StaticResource Glyph}" FontSize="12" Text="&#xE70D;"/>
+                                        <TextBlock x:Name="WakeLocal" DockPanel.Dock="Left" FontFamily="Consolas" VerticalAlignment="Center"/>
+                                        <TextBlock x:Name="WakeNetwork" FontWeight="Normal" FontSize="13" Margin="8,0" TextAlignment="Right"
+                                                   Foreground="{DynamicResource Secondary}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+                                    </DockPanel>
+                                </Button>
+                                <TextBlock Margin="0,14,0,0" Text="Other PC’s Ethernet address (MAC)"/>
+                                <DockPanel Margin="0,7,0,0">
+                                    <Button x:Name="WakeTest" DockPanel.Dock="Right" Margin="8,0,0,0" Content="Wake PC"/>
+                                    <TextBox x:Name="WakeTarget" FontFamily="Consolas" AutomationProperties.Name="Other PC’s Ethernet MAC address"/>
+                                </DockPanel>
+                                <TextBlock Style="{StaticResource Note}" Margin="0,7,0,0" Text="Use the address shown here on the other PC. Clear the field to remove it. Both PCs need the same wired network."/>
+                                <TextBlock x:Name="WakeNotice" Style="{StaticResource Note}" Margin="0,6,0,0" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
+                            </StackPanel>
+                            <Border Style="{StaticResource Separator}" Margin="15,0"/>
+                            <CheckBox x:Name="AutoWake" Tag="&#xE7E8;" AutomationProperties.Name="Wake the other PC automatically">
+                                <StackPanel>
+                                    <TextBlock Text="Wake the other PC automatically"/>
+                                    <TextBlock Style="{StaticResource Note}" Margin="0,2,0,0" Text="Send a request when Window Relay opens or this PC resumes from sleep. Pairing still needs approval."/>
                                 </StackPanel>
                             </CheckBox>
                         </StackPanel>

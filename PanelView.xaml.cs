@@ -226,6 +226,7 @@ public partial class PanelView : Ui.UserControl
         Scroll.ScrollToHome();
         Feedback("");
         Show(Settings, step == ScreenStep.Connect);
+        Show(WakeNow, step == ScreenStep.Connect && WakeLan.Normalize(WakeTarget.Text) != "");
         Show(Back, step == ScreenStep.Options);
         Show(ConnectPage, step == ScreenStep.Connect);
         Show(Preferences, step == ScreenStep.Options);

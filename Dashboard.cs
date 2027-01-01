@@ -9,10 +9,10 @@ using Ui = System.Windows.Controls;
 
 namespace WindowRelay;
 
-internal sealed class Dashboard : Form
+internal sealed partial class Dashboard : Form
 {
     internal sealed record Prefs(string Peer, string Denied, int Edge, bool Park, bool ReceiveOnly = false, bool Join = false,
-        int FrameRate = 120, bool PinCpu = false);
+        int FrameRate = 120, bool PinCpu = false, WakeSettings? Wake = null);
     static readonly string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WindowRelay", "settings.json");
     internal readonly PanelView View = new();
     readonly NotifyIcon tray = new();
@@ -54,7 +54,8 @@ internal sealed class Dashboard : Form
         }
         View.Next += Advance;
         View.Cancel += CancelOrBack;
-        View.OpenSettings += () => View.Present(ScreenStep.Options);
+        WireWake();
+        View.OpenSettings += () => { View.Present(ScreenStep.Options); SelectWakeAdapter(false); };
         View.PickAddress += () => Networks(true);
         View.Reload += Scan;
         View.SendPage = page => relay?.SendPage(page) == true;
@@ -62,11 +63,13 @@ internal sealed class Dashboard : Form
         tray.Icon = Icon;
         var menu = tray.ContextMenuStrip = new ContextMenuStrip();
         menu.Items.Add("Show Window Relay", null, (_, _) => Reveal());
+        var wakeItem = menu.Items.Add("Wake other PC", null, (_, _) => { Reveal(); WakeNow(); });
         var returnItem = menu.Items.Add("Return window", null, (_, _) => Return());
         var pauseItem = menu.Items.Add("Pause sharing", null, (_, _) => relay?.Pause(!relay.Paused));
         var leaveItem = menu.Items.Add("Disconnect", null, (_, _) => Stop());
         menu.Opening += (_, _) =>
         {
+            wakeItem.Visible = View.Step == ScreenStep.Connect && wake != null;
             returnItem.Enabled = relay is { Sharing: true } or { Viewing: true };
             pauseItem.Enabled = relay != null;
             pauseItem.Text = relay?.Paused == true ? "Resume sharing" : "Pause sharing";
@@ -84,6 +87,7 @@ internal sealed class Dashboard : Form
                 SystemEvents.SessionSwitch += SessionChanged;
                 SystemEvents.PowerModeChanged += PowerChanged;
                 SystemEvents.UserPreferenceChanged += ColorsChanged;
+                AutomaticWake();
             }
         };
     }
@@ -100,6 +104,11 @@ internal sealed class Dashboard : Form
         View.FrameRate = p.FrameRate;
         View.PinCpu.IsChecked = p.PinCpu;
         View.Blocklist.Text = p.Denied ?? "";
+        wake = p.Wake is { } w && !string.IsNullOrWhiteSpace(w.Adapter) && WakeLan.Normalize(w.Target) != "" ? w : null;
+        View.WakeTarget.Text = wake?.Target ?? "";
+        View.AutoWake.IsChecked = wake?.Automatic == true;
+        wakeAdapter = wake?.Adapter;
+        View.Present(ScreenStep.Connect);
     }
     internal string[] Blocked()
     {
@@ -121,7 +130,7 @@ internal sealed class Dashboard : Form
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             var p = new Prefs(View.Peer.Text.Trim(), string.Join(", ", Blocked()), (int)View.Side,
-                View.Park.IsChecked == true, View.Only, !View.Hosting, View.FrameRate, View.PinCpu.IsChecked == true);
+                View.Park.IsChecked == true, View.Only, !View.Hosting, View.FrameRate, View.PinCpu.IsChecked == true, wake);
             File.WriteAllText(path, JsonSerializer.Serialize(p));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -145,7 +154,8 @@ internal sealed class Dashboard : Form
     }
     void PowerChanged(object sender, PowerModeChangedEventArgs e)
     {
-        if (e.Mode == PowerModes.Suspend) Stop();
+        if (e.Mode == PowerModes.Suspend) { wakeGeneration++; Stop(); }
+        else if (e.Mode == PowerModes.Resume) AutomaticWake();
     }
     void Reveal() { Show(); WindowState = FormWindowState.Normal; Activate(); tray.Visible = false; }
 
@@ -189,7 +199,13 @@ internal sealed class Dashboard : Form
     }
     void CancelOrBack()
     {
-        if (View.Step == ScreenStep.Options) { if (!CheckBlocklist()) return; View.Present(ScreenStep.Connect); Save(); View.Settings.Focus(); }
+        if (View.Step == ScreenStep.Options)
+        {
+            if (!CheckBlocklist() || !ApplyWake()) return;
+            View.Present(ScreenStep.Connect);
+            Save();
+            View.Settings.Focus();
+        }
         else Stop();
     }
     void Return() { relay?.Recall(); relay?.ReturnViewer(); }
