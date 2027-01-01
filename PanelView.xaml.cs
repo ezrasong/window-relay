@@ -145,7 +145,7 @@ public partial class PanelView : Ui.UserControl
     void Permissions()
     {
         Switcher.IsChecked = false;
-        SwitchHint.Text = Only ? "Show the other PC?s available apps in Alt+Tab." :
+        SwitchHint.Text = Only ? "Show the other PC’s available apps in Alt+Tab." :
             "Let the other PC list and open any eligible window, including new ones.";
         if (Only) Input.IsChecked = false;
         Input.IsEnabled = !Only;
