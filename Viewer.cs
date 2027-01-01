@@ -83,7 +83,7 @@ internal readonly record struct ActionData(ActionCode Code, int X = 0, int Y = 0
     }
 }
 
-internal sealed class Viewer : Form
+internal sealed partial class Viewer : Form
 {
     public string AppName { get; }
     internal (Edge Side, byte Height)? Arrival { get; init; }
@@ -95,7 +95,7 @@ internal sealed class Viewer : Form
     protected override void OnClientSizeChanged(EventArgs e)
     {
         base.OnClientSizeChanged(e);
-        if (!control || !Visible || !fitted || viewport.IsEmpty || WindowState == FormWindowState.Minimized) return;
+        if (changingFrame || !control || !Visible || !fitted || viewport.IsEmpty || WindowState == FormWindowState.Minimized) return;
         if (resizeDelay == null)
         {
             resizeDelay = new() { Interval = 180 };
@@ -164,7 +164,7 @@ internal sealed class Viewer : Form
         Text = app + (control ? " (interactive)" : " (view only)") + " — Window Relay";
         BackColor = Color.FromArgb(21, 25, 31);
         ClientSize = new Size(900, 600);
-        MinimumSize = new Size(320, 220);
+        MinimumSize = new Size(180, 100);
         StartPosition = FormStartPosition.CenterScreen;
         DoubleBuffered = true;
         ResizeRedraw = true;
@@ -227,8 +227,8 @@ internal sealed class Viewer : Form
             StartPosition = FormStartPosition.Manual;
         }
         // Fit once, without telling the sender to rearrange tabs or sidebars.
-        var frame = Size - ClientSize;
-        ClientSize = FitInside(size, a.Size - frame);
+        var frame = localCaption ? Size - ClientSize : Size.Empty;
+        Size = FitInside(size, a.Size - frame) + frame;
         if (Arrival is { } landing) Location = Landing(a, Size, landing.Side, landing.Height);
         else if (Visible) Location = new(a.Left + (a.Width - Width) / 2, a.Top + (a.Height - Height) / 2);
         fitted = true;
@@ -309,8 +309,11 @@ internal sealed class Viewer : Form
         return true;
     }
 
-    protected override bool ProcessCmdKey(ref Message msg, Keys keyData) =>
-        Shortcut(keyData) || base.ProcessCmdKey(ref msg, keyData);
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        if (keyData == Keys.F10) { ToggleCaption(); return true; }
+        return Shortcut(keyData) || base.ProcessCmdKey(ref msg, keyData);
+    }
 
     protected override void OnMouseDown(MouseEventArgs e)
     {

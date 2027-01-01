@@ -240,6 +240,11 @@ internal static class SelfTest
             "Preserve frame pixels when possible and fit smaller displays without cropping");
         Check(Enumerable.Range(0, 1919).All(i => Viewer.Coordinate(i + 7, 7, 1919) * 1919 / 65536 == i),
             "Pointer positions round-trip exactly across the entire tab strip");
+        Check(Viewer.HitTest(new(80, 16), area.Size, 4, false) == 1 &&
+            Viewer.HitTest(new(80, 16), area.Size, 4, true) == 2 &&
+            Viewer.HitTest(new(1, 1), area.Size, 4, false) == 13 &&
+            Viewer.HitTest(new(1919, 1019), area.Size, 4, false) == 17,
+            "Tab clicks, Alt+drag and corner resizing have distinct hit targets");
         Check(Viewer.Landing(area, new Size(800, 600), Edge.Left, 0) == area.Location &&
             Viewer.Landing(area, new Size(800, 600), Edge.Right, 255) == new Point(-800, 450),
             "Edge placement accounts for negative coordinates and the taskbar");
@@ -363,6 +368,16 @@ internal static class SelfTest
             using var viewer = new Viewer("Test", false, _ => throw new Exception());
             viewer.Display(msg.Data);
             Check(viewer.ClientSize.Width > 100, "Viewer decode");
+            viewer.Show();
+            Check(viewer.ClientSize == img.Size && viewer.Size == img.Size,
+                $"Single visible frame for JPEG ({img.Size}, client {viewer.ClientSize}, outer {viewer.Size})");
+            viewer.ToggleCaption();
+            Check(viewer.ClientSize == img.Size && viewer.Height > img.Height, "Local controls keep the shared image size");
+            viewer.ToggleCaption();
+            Check(viewer.Size == img.Size && viewer.ClientSize == img.Size, "Hiding controls restores the single frame");
+            viewer.WindowState = FormWindowState.Maximized;
+            Check(viewer.RectangleToScreen(viewer.ClientRectangle) == Screen.FromControl(viewer).WorkingArea,
+                "Maximized frame respects the taskbar");
         }
         if (Video.Installed) await TestVideo(sample);
         sample.Close();

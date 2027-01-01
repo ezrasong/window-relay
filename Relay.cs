@@ -203,7 +203,7 @@ internal sealed partial class Relay
     async Task AcceptWindow()
     {
         firstFrame = false;
-        status("Incoming window. Close it to return.");
+        status("Alt+drag to move. F10 shows window controls. Alt+F4 returns the window.");
         jpegOnly = !Video.Installed;
         await link.Send(Kind.Ready, rx, [(byte)(jpegOnly ? 0 : frameRate)]);
     }

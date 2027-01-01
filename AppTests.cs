@@ -106,6 +106,42 @@ internal static class AppTests
         if (log.Any(x => x.StartsWith("FAIL"))) throw new Exception("Fixture tests failed.");
     }
 
+    // Read back the two isolated fixture windows, never the surrounding desktop.
+    static async Task<Bitmap> ReadFrame(nint hwnd)
+    {
+        var first = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var capture = new Capture(hwnd, () => true, data =>
+        {
+            first.TrySetResult(data);
+            return Task.CompletedTask;
+        }, error => first.TrySetException(new Exception(error)));
+        using var stream = new MemoryStream(await first.Task.WaitAsync(TimeSpan.FromSeconds(4)));
+        using var frame = new Bitmap(stream);
+        return new Bitmap(frame);
+    }
+
+    static void CheckTabStrip(Bitmap before, Bitmap after, Bitmap remote, List<string> log)
+    {
+        if (before.Size != after.Size || Math.Abs(remote.Width - after.Width) > 1 || Math.Abs(remote.Height - after.Height) > 1)
+            throw new Exception($"Shared window size changed: {before.Size} -> {after.Size}, receiver {remote.Size}");
+        int changed = 0, matched = 0;
+        // Compare the pixels that actually changed in the source tab row.
+        // Allow one pixel for even video dimensions and some compression noise.
+        for (int y = 5; y < 36; y++)
+        {
+            for (int x = 10; x < after.Width - 10; x++)
+            {
+                int old = before.GetPixel(x, y).G, current = after.GetPixel(x, y).G;
+                if (Math.Abs(old - current) < 35) continue;
+                changed++;
+                if (Math.Abs(remote.GetPixel(x, y).G - current) < Math.Abs(old - current) / 2) matched++;
+            }
+        }
+        if (changed < 50 || matched < changed * 0.6)
+            throw new Exception($"New tab did not appear in the same position ({matched}/{changed})");
+        log.Add($"PASS  Helium tab strip readback matches the changed source pixels ({matched}/{changed})");
+    }
+
     static async Task TestHelium(List<string> log, string baseDir)
     {
         var exe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
@@ -169,8 +205,13 @@ internal static class AppTests
                     if (!viewer.Shortcut(keys)) throw new Exception("Viewer did not accept shortcut " + keys);
                 }
                 if (new ActionData(ActionCode.Browser, Value: 34014).Deliver(key)) throw new Exception("Raw menu ID accepted.");
+                using var before = await ReadFrame(key.Handle);
                 Press(Keys.Control | Keys.T);
                 await Expect("Relay first", false);
+                await Task.Delay(600);
+                using var after = await ReadFrame(key.Handle);
+                using var remote = await ReadFrame(viewer.Handle);
+                CheckTabStrip(before, after, remote, log);
                 Press(Keys.Control | Keys.Shift | Keys.Tab);
                 await Expect("Relay first");
                 log.Add("PASS  Helium opens and switches tabs while parked");
@@ -334,6 +375,17 @@ internal static class AppTests
             if (!join.Viewing || !host.Sharing || Windows.Bounds(key.Handle).Location == original.Location)
                 throw new Exception("No visible handoff for " + key.App);
             log.Add("INFO  " + key.App + (join.HardwareViewing ? " Direct3D video" : " JPEG"));
+            if (key.App == "code")
+            {
+                var view = join.ActiveViewer!;
+                using var source = await ReadFrame(key.Handle);
+                using var received = await ReadFrame(view.Handle);
+                var expected = Viewer.FitInside(source.Size, Screen.FromControl(view).WorkingArea.Size);
+                if (view.ClientSize != view.Size || Math.Abs(expected.Width - received.Width) > 2 ||
+                    Math.Abs(expected.Height - received.Height) > 2)
+                    throw new Exception($"Unexpected Electron frame: {expected} -> {received.Size}");
+                log.Add("PASS  VS Code has a single frame at the expected display size");
+            }
             if (BrowserKeys.Supports(key.App))
             {
                 var shown = join.ActiveViewer!;
