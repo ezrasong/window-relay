@@ -9,7 +9,8 @@ namespace WindowRelay;
 
 internal sealed partial class Dashboard
 {
-    internal sealed record WakeSettings(string Adapter, string Target, bool Automatic, bool Boot = false);
+    internal sealed record WakeSettings(string Adapter, string Target, bool Automatic, bool Boot = false,
+        bool SyncSleep = false, string? LocalMac = null, string? PairKey = null);
     WakeSettings? wake;
     string? wakeAdapter;
     int wakeGeneration;
@@ -48,6 +49,8 @@ internal sealed partial class Dashboard
         View.WakeTest.IsEnabled = View.AutoWake.IsEnabled = valid;
         if (!valid) View.AutoWake.IsChecked = false;
         View.BootWake.IsEnabled = valid && View.AutoWake.IsChecked == true;
+        View.SyncSleep.IsEnabled = valid;
+        if (!valid) View.SyncSleep.IsChecked = false;
         if (!View.BootWake.IsEnabled) View.BootWake.IsChecked = false;
     }
 
@@ -110,7 +113,13 @@ internal sealed partial class Dashboard
         if (mac == "") WakeFeedback("Enter a MAC address such as 02-1A-2B-3C-4D-5E, or clear the field.", true);
         else if (wakeAdapter == null) WakeFeedback("Choose an Ethernet adapter first.", true);
         else if (WakeAdapters().Any(a => a.Mac == mac)) WakeFeedback("Use the other PC’s address, not this PC’s.", true);
-        else return new(wakeAdapter, mac, View.AutoWake.IsChecked == true, View.BootWake.IsChecked == true);
+        else
+        {
+            bool sync = View.SyncSleep.IsChecked == true;
+            var existing = sync && wake?.Adapter == wakeAdapter && wake.Target == mac ? wake : null;
+            return new(wakeAdapter, mac, View.AutoWake.IsChecked == true, View.BootWake.IsChecked == true, sync,
+                existing?.LocalMac, existing?.PairKey);
+        }
         View.WakeTarget.Focus();
         return null;
     }

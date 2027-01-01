@@ -285,6 +285,7 @@ public partial class PanelView : Ui.UserControl
                     Permission.Text += Only ? " Remote windows will appear in Alt+Tab." :
                         " The other PC can open any eligible window through Alt+Tab.";
                 if (BrowserMenus.IsChecked == true) Permission.Text += " Browser popups may be visible.";
+                if (SyncSleep.IsChecked == true) Permission.Text += " Matching PCs can sync sleep after disconnecting.";
                 Primary.Content = "Codes match";
                 Secondary.Focus();
                 break;

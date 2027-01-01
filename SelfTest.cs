@@ -82,6 +82,17 @@ internal static class SelfTest
     }
     static async Task TestSleepSync()
     {
+        Check(Dashboard.SleepAllowed(60_000, false, false, 60_000) &&
+            !Dashboard.SleepAllowed(59_999, false, false, 90_000) &&
+            !Dashboard.SleepAllowed(90_000, true, false, 90_000) &&
+            !Dashboard.SleepAllowed(90_000, false, true, 90_000) &&
+            !Dashboard.SleepAllowed(90_000, false, false, 59_999),
+            "Recent input, fullscreen, pause and recent resume block linked sleep");
+        Check(Dashboard.CanNotify(false, false, false, 1, 0) &&
+            !Dashboard.CanNotify(true, false, false, 1, 0) &&
+            !Dashboard.CanNotify(false, true, false, 1, 0) &&
+            !Dashboard.CanNotify(false, false, true, 1, 0) &&
+            !Dashboard.CanNotify(false, false, false, 1, 2), "Sleep never echoes a remote request or duplicate suspend event");
         var a = new SleepPeer("02-AA-AA-AA-AA-AA", "02-BB-BB-BB-BB-BB");
         var b = new SleepPeer(a.Target, a.Local);
         var key = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32);
@@ -151,6 +162,8 @@ internal static class SelfTest
         Press(a.WakeTest);
         Check(a.WakeNotice.Text.Contains("other PC") && a.Step == ScreenStep.Options, "Wake setup rejects a local address");
         a.WakeTarget.Text = "02:11:22:33:44:55";
+        Check(a.SyncSleep.IsEnabled && a.SyncSleep.IsChecked != true, "Sleep sync needs opt-in even with a wake address");
+        a.SyncSleep.IsChecked = true;
         a.AutoWake.IsChecked = true;
         Check(a.BootWake.IsEnabled && a.BootWake.IsChecked != true, "Boot wake needs separate opt-in");
         a.BootWake.IsChecked = true;
@@ -172,7 +185,8 @@ internal static class SelfTest
         a.WakeTarget.Text = "";
         Press(a.Back);
         form.AutomaticWake();
-        Check(!a.WakeNow.IsVisible && !a.AutoWake.IsEnabled && a.Notice.Text == "", "Clearing the target disables automatic wake");
+        Check(!a.WakeNow.IsVisible && !a.AutoWake.IsEnabled && a.Notice.Text == "" && !a.SyncSleep.IsEnabled &&
+            a.SyncSleep.IsChecked != true, "Clearing the target disables automatic wake and sleep sync");
         var saved = new Dashboard.Prefs("", "", 0, true, Wake: new("test", "02-11-22-33-44-55", true));
         form.LoadPrefs(System.Text.Json.JsonSerializer.Deserialize<Dashboard.Prefs>(System.Text.Json.JsonSerializer.Serialize(saved))!);
         form.AutomaticWake();
@@ -266,8 +280,12 @@ internal static class SelfTest
         panel.WakeNetwork.Text = "Ethernet";
         panel.WakeTarget.Text = "02-11-22-33-44-55";
         panel.AutoWake.IsChecked = true;
+        panel.BootWake.IsChecked = true;
+        panel.SyncSleep.IsChecked = true;
+        panel.SleepHint.Text = "Linked. Sleep sync stays active after window sharing ends.";
         panel.Scroll.ScrollToEnd();
-        panel.Render(prefix + "-wake.png", 1);
+        panel.Render(prefix + "-wake.png", 1, 528, 722);
+        panel.SyncSleep.IsChecked = false;
         panel.Present(ScreenStep.Connect);
         panel.Render(prefix + "-wake-home.png", 1, 440, 424);
         panel.WakeTarget.Text = "";

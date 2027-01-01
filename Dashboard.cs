@@ -55,7 +55,7 @@ internal sealed partial class Dashboard : Form
         View.Next += Advance;
         View.Cancel += CancelOrBack;
         WireWake();
-        View.OpenSettings += () => { View.Present(ScreenStep.Options); SelectWakeAdapter(false); };
+        View.OpenSettings += () => { View.Present(ScreenStep.Options); SelectWakeAdapter(false); SleepStatus(); };
         View.PickAddress += () => Networks(true);
         View.Reload += Scan;
         View.SendPage = page => relay?.SendPage(page) == true;
@@ -64,12 +64,19 @@ internal sealed partial class Dashboard : Form
         var menu = tray.ContextMenuStrip = new ContextMenuStrip();
         menu.Items.Add("Show Window Relay", null, (_, _) => Reveal());
         var wakeItem = menu.Items.Add("Wake other PC", null, (_, _) => { Reveal(); WakeNow(); });
+        var sleepItem = menu.Items.Add("Pause sleep sync", null, (_, _) =>
+        {
+            sleepPaused = !sleepPaused;
+            sleepGeneration++;
+        });
         var returnItem = menu.Items.Add("Return window", null, (_, _) => Return());
         var pauseItem = menu.Items.Add("Pause sharing", null, (_, _) => relay?.Pause(!relay.Paused));
         var leaveItem = menu.Items.Add("Disconnect", null, (_, _) => Stop());
         menu.Opening += (_, _) =>
         {
             wakeItem.Visible = View.Step == ScreenStep.Connect && wake != null;
+            sleepItem.Visible = sleep != null;
+            sleepItem.Text = sleepPaused ? "Resume sleep sync" : "Pause sleep sync";
             returnItem.Enabled = relay is { Sharing: true } or { Viewing: true };
             pauseItem.Enabled = relay != null;
             pauseItem.Text = relay?.Paused == true ? "Resume sharing" : "Pause sharing";
@@ -87,6 +94,7 @@ internal sealed partial class Dashboard : Form
                 SystemEvents.SessionSwitch += SessionChanged;
                 SystemEvents.PowerModeChanged += PowerChanged;
                 SystemEvents.UserPreferenceChanged += ColorsChanged;
+                RefreshSleep();
                 AutomaticWake();
             }
         };
@@ -108,6 +116,7 @@ internal sealed partial class Dashboard : Form
         View.WakeTarget.Text = wake?.Target ?? "";
         View.AutoWake.IsChecked = wake?.Automatic == true;
         View.BootWake.IsChecked = wake?.Boot == true && wake.Automatic;
+        View.SyncSleep.IsChecked = wake?.SyncSleep == true;
         wakeAdapter = wake?.Adapter;
         View.Present(ScreenStep.Connect);
     }
@@ -159,8 +168,8 @@ internal sealed partial class Dashboard : Form
     }
     void PowerChanged(object sender, PowerModeChangedEventArgs e)
     {
-        if (e.Mode == PowerModes.Suspend) { wakeGeneration++; Stop(); }
-        else if (e.Mode == PowerModes.Resume) AutomaticWake();
+        if (e.Mode == PowerModes.Suspend) Suspending();
+        else if (e.Mode == PowerModes.Resume) Resumed();
     }
     internal void StartInTray() { tray.Visible = true; Hide(); }
     void Reveal() { ShowInTaskbar = true; Show(); WindowState = FormWindowState.Normal; Activate(); tray.Visible = false; }
@@ -240,6 +249,7 @@ internal sealed partial class Dashboard : Form
                 finally { saving = false; View.IsEnabled = true; }
             }
             View.Present(ScreenStep.Connect);
+            if (previous != wake) RefreshSleep();
             View.Settings.Focus();
         }
         else Stop();
@@ -348,7 +358,8 @@ internal sealed partial class Dashboard : Form
         try
         {
             View.Present(ScreenStep.Pairing);
-            using var link = await Link.Pair(server, ip, Confirm, cancelSession.Token, ready, port);
+            var peer = SelectedPeer();
+            using var link = await Link.Pair(server, ip, Confirm, cancelSession.Token, ready, port, peer);
             if (cancelSession.IsCancellationRequested || exiting) return;
             View.RemoteIp = link.PeerAddress;
             using var scheduling = View.Only && !preview ? new ReceiverScheduling(View.PinCpu.IsChecked == true) : null;
@@ -363,6 +374,7 @@ internal sealed partial class Dashboard : Form
                 else relay.OfferAll(true);
             }
             UpdateState();
+            LinkSleep(peer, link.SleepKey);
             await relay.Listen(cancelSession.Token);
         }
         catch (Exception ex)
@@ -409,6 +421,8 @@ internal sealed partial class Dashboard : Form
     {
         if (disposing)
         {
+            sleepGeneration++;
+            sleep?.Dispose();
             SystemEvents.SessionSwitch -= SessionChanged;
             SystemEvents.PowerModeChanged -= PowerChanged;
             SystemEvents.UserPreferenceChanged -= ColorsChanged;

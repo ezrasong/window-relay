@@ -154,7 +154,7 @@
                             </CheckBox>
                         </StackPanel>
                     </Border>
-                    <TextBlock FontWeight="SemiBold" Margin="0,20,0,8" Text="Wake-on-LAN"/>
+                    <TextBlock FontWeight="SemiBold" Margin="0,20,0,8" Text="Wake-on-LAN and sleep"/>
                     <Border Style="{StaticResource Group}">
                         <StackPanel>
                             <StackPanel Margin="15,13">
@@ -188,6 +188,14 @@
                                 <StackPanel>
                                     <TextBlock Text="Wake before Windows sign-in"/>
                                     <TextBlock Style="{StaticResource Note}" Margin="0,2,0,0" Text="Send as soon as Ethernet is ready during startup. Changing this scheduled task requires administrator approval."/>
+                                </StackPanel>
+                            </CheckBox>
+                            <Border Style="{StaticResource Separator}" Margin="44,0,14,0"/>
+                            <CheckBox x:Name="SyncSleep" Tag="&#xE708;" AutomationProperties.Name="Sleep together when idle">
+                                <StackPanel>
+                                    <TextBlock Text="Sleep together when idle"/>
+                                    <TextBlock Style="{StaticResource Note}" Margin="0,2,0,0" Text="Follow the other PC into sleep after one minute without input. Fullscreen apps prevent this."/>
+                                    <TextBlock x:Name="SleepHint" Style="{StaticResource Note}" Margin="0,5,0,0"/>
                                 </StackPanel>
                             </CheckBox>
                         </StackPanel>
