@@ -22,7 +22,7 @@ internal sealed record DeviceTrust(byte[] Identity, byte[] PeerHash)
 }
 
 internal sealed record RememberedPC(DeviceTrust Trust, bool Hosting, string Address, bool ReceiveOnly,
-    bool AltTab, bool Control)
+    bool AltTab, bool Control, string? HostAdapter = null)
 {
     static readonly byte[] purpose = "WindowRelay.Reconnect.v1"u8.ToArray();
 

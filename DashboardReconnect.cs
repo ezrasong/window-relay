@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Security.Authentication;
@@ -84,11 +85,16 @@ internal sealed partial class Dashboard
         { View.Feedback("Couldn’t remove all saved settings. Check file and startup permissions.", true); }
     }
 
-    void RememberPC(DeviceTrust trust, bool host, IPAddress address)
+    void RememberPC(DeviceTrust trust, bool host, IPAddress address, string? adapter)
     {
         bool restore = View.RestoreAccess.IsChecked == true;
         var pc = new RememberedPC(trust, host, address.ToString(), View.Only,
-            restore && View.Switcher.IsChecked == true, restore && View.AllowInput);
+            restore && View.Switcher.IsChecked == true, restore && View.AllowInput, adapter);
+        SavePair(pc, enrolling: true);
+    }
+
+    void SavePair(RememberedPC pc, bool enrolling)
+    {
         string temp = TrustPath + ".tmp";
         try
         {
@@ -99,13 +105,15 @@ internal sealed partial class Dashboard
                 File.Move(temp, TrustPath, true);
             }
             DisplayRemembered(pc);
+            if (!enrolling) return;
             holdReconnect = false;
             if (!preview) UpdateSignIn(true);
             View.Feedback("PC remembered. Window Relay will reconnect at sign-in and unlock.");
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or CryptographicException or System.Security.SecurityException)
         {
-            View.Feedback(remembered == pc ? "PC saved, but Windows startup couldn’t be enabled." :
+            View.Feedback(!enrolling ? "Connected, but couldn’t save the new host address." :
+                remembered == pc ? "PC saved, but Windows startup couldn’t be enabled." :
                 "Couldn’t save this PC. Pair again to enable reconnect.", true);
         }
     }
@@ -129,26 +137,55 @@ internal sealed partial class Dashboard
         await RunSession(pc.Hosting, IPAddress.Parse(pc.Address), Link.Port, automatic: pc);
     }
 
-    async Task<Link> WaitForPC(RememberedPC pc, IPAddress ip, int port, TaskCompletionSource? ready, CancellationToken token)
+    async Task<Link> WaitForPC(RememberedPC pc, IPAddress ip, int port, CancellationToken token)
     {
         View.Heading.Text = "Reconnecting";
-        View.Hint.Text = "Waiting for the remembered PC. You can minimize this window.";
-        View.PairAddress.Text = pc.Address;
+        View.Hint.Text = "Looking for the remembered PC on your network.";
+        View.PairAddress.Text = "Searching…";
         View.CopyPending.Visibility = System.Windows.Visibility.Collapsed;
         View.PairHelp.Text = "Cancel to stop reconnecting and return to setup.";
         View.Status.Text = "Reconnecting";
         int delay = 1000;
+        bool tryLast = true;
         while (true)
         {
             token.ThrowIfCancellationRequested();
+            bool fallback = false;
             try
             {
                 if (preview || Interactive())
                 {
-                    var link = await Link.Pair(pc.Hosting, ip, _ => Task.FromResult(false), token, ready, port, trusted: pc.Trust);
-                    if (preview || (!locked && !suspending && Interactive())) return link;
-                    link.Dispose();
+                    var routes = Routes();
+                    var route = pc.Hosting ? LanRoute.Host(routes, pc.HostAdapter, ip) : null;
+                    var address = pc.Hosting ? route?.Local :
+                        await Discovery.Find(routes, pc.Trust.PeerHash, token, preview ? port : Discovery.Port);
+                    // Direct TCP still works when broadcasts are blocked. A saved host waits for its own adapter.
+                    if (address == null && tryLast && pc.HostAdapter == null)
+                    {
+                        address = ip;
+                        fallback = true;
+                    }
+                    if (address != null)
+                    {
+                        View.PairAddress.Text = address.ToString();
+                        if (route != null) View.SetAddress(address.ToString(), route.Name);
+                        var link = await ConnectRemembered(pc, address, route, port, token);
+                        if (!token.IsCancellationRequested && (preview || (!locked && !suspending && Interactive())))
+                        {
+                            var updated = pc with { Address = address.ToString(), HostAdapter = route?.Id };
+                            if (!pc.Hosting && View.Peer.Text.Trim() == pc.Address) View.Peer.Text = updated.Address;
+                            if (updated != pc) SavePair(updated, enrolling: false);
+                            return link;
+                        }
+                        link.Dispose();
+                    }
                 }
+            }
+            catch (AuthenticationException) when (fallback && !pc.Hosting)
+            {
+                // DHCP may have given the last address to someone else. Keep looking for the original identity.
+                tryLast = false;
+                View.PairHelp.Text = "The old address didn’t match. Looking for the remembered PC.";
             }
             catch (SocketException e) when (e.SocketErrorCode is SocketError.ConnectionRefused or SocketError.TimedOut or
                 SocketError.HostUnreachable or SocketError.NetworkUnreachable or SocketError.AddressNotAvailable or
@@ -156,8 +193,28 @@ internal sealed partial class Dashboard
             { }
             catch (OperationCanceledException) when (!token.IsCancellationRequested) { }
             catch (IOException e) when (e is EndOfStreamException || e.InnerException is SocketException) { }
+            View.PairAddress.Text = "Searching…";
             await Task.Delay(delay, token);
             delay = Math.Min(delay * 2, 10_000);
         }
+    }
+
+    static async Task<Link> ConnectRemembered(RememberedPC pc, IPAddress address, LanRoute? route, int port, CancellationToken token)
+    {
+        using var attempt = CancellationTokenSource.CreateLinkedTokenSource(token);
+        void Changed(object? sender, EventArgs e)
+        {
+            // An accept on the previous lease can otherwise wait forever.
+            try { attempt.Cancel(); }
+            catch (ObjectDisposedException) { }
+        }
+        if (pc.Hosting) NetworkChange.NetworkAddressChanged += Changed;
+        else attempt.CancelAfter(4000);
+        try
+        {
+            return await Link.Pair(pc.Hosting, address, _ => Task.FromResult(false), attempt.Token, port: port,
+                trusted: pc.Trust, advertise: route);
+        }
+        finally { if (pc.Hosting) NetworkChange.NetworkAddressChanged -= Changed; }
     }
 }

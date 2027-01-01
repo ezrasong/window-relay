@@ -370,10 +370,15 @@ internal sealed partial class Dashboard : Form
         if (!preview || !View.Only) throw new InvalidOperationException("Only test receive-only previews on loopback.");
         return RunSession(server, server ? IPAddress.Loopback : null, port, ready);
     }
-    internal Task TestReconnect(int port, TaskCompletionSource? ready = null)
+    internal Task TestReconnect(int port, bool staleAddress = false)
     {
         if (!preview || remembered is not { ReceiveOnly: true } pc || session != null) throw new InvalidOperationException();
-        return RunSession(pc.Hosting, IPAddress.Loopback, port, ready, pc);
+        if (staleAddress)
+        {
+            pc = pc with { Address = "127.0.0.2" };
+            DisplayRemembered(pc);
+        }
+        return RunSession(pc.Hosting, IPAddress.Parse(pc.Address), port, automatic: pc);
     }
     LanRoute[] Routes() => preview ? [LanRoute.Loopback] : LanRoute.Available();
 
@@ -418,7 +423,7 @@ internal sealed partial class Dashboard : Form
             var route = server && automatic == null ? Routes().FirstOrDefault(r => r.Local.Equals(ip)) : null;
             using var link = automatic == null
                 ? await Link.Pair(server, ip, Confirm, cancelSession.Token, ready, port, peer, () => View.Remember.IsChecked == true, advertise: route)
-                : await WaitForPC(automatic, ip, port, ready, cancelSession.Token);
+                : await WaitForPC(automatic, ip, port, cancelSession.Token);
             if (cancelSession.IsCancellationRequested || exiting) return;
             reconnecting = false;
             if (automatic != null) RestoreAccess(automatic);
@@ -436,7 +441,7 @@ internal sealed partial class Dashboard : Form
             }
             UpdateState();
             LinkPower(peer, link.PowerKey);
-            if (link.Approved != null) RememberPC(link.Approved, server, ip);
+            if (link.Approved != null) RememberPC(link.Approved, server, ip, route?.Id);
             retry = automatic != null || link.Approved != null && remembered?.Trust == link.Approved;
             await relay.Listen(cancelSession.Token);
         }

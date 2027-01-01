@@ -146,6 +146,8 @@ internal static class SelfTest
         var restored = RememberedPC.Open(saved);
         Check(restored.AltTab && restored.Control && restored.Hosting && restored.Address == profile.Address,
             "Remembered identity and selected access survive protected storage");
+        Check(restored.HostAdapter == null && RememberedPC.Open((profile with { HostAdapter = "eth" }).Protect()).HostAdapter == "eth",
+            "Remember the host adapter without requiring one on older profiles");
         var corrupt = Convert.FromBase64String(saved);
         corrupt[^1] ^= 1;
         try { RememberedPC.Open(Convert.ToBase64String(corrupt)); throw new Exception("Corrupt trust accepted"); }
@@ -388,13 +390,25 @@ internal static class SelfTest
         Check(a.Step == ScreenStep.Connect && b.Step == ScreenStep.Connect && a.HostCode.Text == "" &&
               !a.AllowInput && !b.AllowInput && a.Switcher.IsChecked == false && b.Switcher.IsChecked == false, "Disconnect clears the session and returns both dashboards");
         Check(a.SavedPair.IsVisible && b.SavedPair.IsVisible, "Both dashboards show the remembered connection");
-        joining = other.TestReconnect(port);
+        joining = other.TestReconnect(port, staleAddress: true);
         await Task.Delay(150, timeout.Token);
-        hosting = form.TestReconnect(port);
+        hosting = form.TestReconnect(port, staleAddress: true);
         await Until(ScreenStep.Receive);
+        Check(a.SavedAddress.Text.EndsWith("127.0.0.1") && b.SavedAddress.Text.EndsWith("127.0.0.1"),
+            "Both dashboards replace stale addresses after authenticated discovery");
         Check(a.HostCode.Text == "" && b.JoinCode.Text == "" && !a.AllowInput && !b.AllowInput &&
             a.Switcher.IsChecked == true && b.Switcher.IsChecked == false,
             "Late host reconnects without codes and restores only expressly saved permissions");
+        using (var blocked = new UdpClient(new IPEndPoint(IPAddress.Loopback, port)))
+        {
+            Check(blocked.Client.IsBound, "Release the UDP discovery port during an active session");
+            Press(b.Primary);
+            await Task.WhenAll(hosting, joining).WaitAsync(timeout.Token);
+            hosting = form.TestReconnect(port);
+            joining = other.TestReconnect(port);
+            await Until(ScreenStep.Receive);
+            Check(a.HostCode.Text == "" && b.JoinCode.Text == "", "Direct TLS reconnect works when discovery is unavailable");
+        }
         Press(b.Primary);
         await Task.WhenAll(hosting, joining).WaitAsync(timeout.Token);
         hosting = form.TestReconnect(port);
