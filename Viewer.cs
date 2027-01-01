@@ -312,9 +312,12 @@ internal sealed partial class Viewer : Form
     internal static int Coordinate(int point, int offset, int size) =>
         (int)Math.Clamp(((long)(point - offset) * 65536 + 32768) / size, 0, 65535);
 
+    // Only input addressed to the foreground viewer can leave this PC.
+    // A queued key or wheel message may arrive after Alt+Tab.
+    bool AcceptsInput => control && !viewport.IsEmpty && ContainsFocus && Windows.GetForegroundWindow() == Handle;
     void Pointer(ActionCode kind, Point p, int value = 0)
     {
-        if (!control || !ContainsFocus || viewport.Width <= 0 || viewport.Height <= 0 || (!held && !viewport.Contains(p))) return;
+        if (!AcceptsInput || (!held && !viewport.Contains(p))) return;
         send(new ActionData(kind, Coordinate(p.X, viewport.Left, viewport.Width),
             Coordinate(p.Y, viewport.Top, viewport.Height), value));
     }
@@ -328,7 +331,7 @@ internal sealed partial class Viewer : Form
     }
     protected override void OnMouseMove(MouseEventArgs e)
     {
-        if (!control || !ContainsFocus || viewport.IsEmpty) return;
+        if (!AcceptsInput) return;
         latest = e.Location;
         if (MoveDue(Stopwatch.GetTimestamp() - lastMove)) { FlushMove(); return; }
         if (mouseTail == null)
@@ -352,7 +355,7 @@ internal sealed partial class Viewer : Form
     }
     internal bool Shortcut(Keys keys)
     {
-        if (!control || !browser || !ContainsFocus || viewport.IsEmpty) return false;
+        if (!browser || !AcceptsInput) return false;
         var action = BrowserKeys.Map(keys);
         if (action == BrowserAction.None) return false;
         send(new(ActionCode.Browser, Value: (int)action));
@@ -368,7 +371,7 @@ internal sealed partial class Viewer : Form
     protected override void OnMouseDown(MouseEventArgs e)
     {
         mouseTail?.Stop();
-        if (!control || !ContainsFocus || !viewport.Contains(e.Location)) return;
+        if (!AcceptsInput || !viewport.Contains(e.Location)) return;
         latest = e.Location;
         if (e.Button == MouseButtons.Left)
         {
@@ -404,12 +407,12 @@ internal sealed partial class Viewer : Form
     protected override bool IsInputKey(Keys k) => ActionData.Navigation((int)(k & Keys.KeyCode)) || base.IsInputKey(k);
     protected override void OnKeyDown(KeyEventArgs e)
     {
-        if (control && e.Modifiers == Keys.None && ActionData.Navigation(e.KeyValue))
+        if (AcceptsInput && e.Modifiers == Keys.None && ActionData.Navigation(e.KeyValue))
         { send(new ActionData(ActionCode.Key, Value: e.KeyValue)); e.SuppressKeyPress = true; }
     }
     protected override void OnKeyPress(KeyPressEventArgs e)
     {
-        if (control && (ModifierKeys & (Keys.Alt | Keys.Control)) == 0 && !char.IsControl(e.KeyChar))
+        if (AcceptsInput && (ModifierKeys & (Keys.Alt | Keys.Control)) == 0 && !char.IsControl(e.KeyChar))
             send(new ActionData(ActionCode.Text, Value: e.KeyChar));
     }
     protected override void Dispose(bool disposing) { if (disposing) { mouseTail?.Dispose(); resizeDelay?.Dispose(); StopVideo(); image?.Dispose(); } base.Dispose(disposing); }

@@ -17,6 +17,7 @@ internal static class AppTests
     static extern int GetClassName(nint w, StringBuilder name, int size);
     public static async Task Run(List<string> log, string baseDir)
     {
+        TestLocalInput(log);
         foreach (string exe in new[] { @"Google\Chrome\Application\chrome.exe", @"Microsoft VS Code\Code.exe" })
         {
             string file = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), exe);
@@ -104,6 +105,39 @@ internal static class AppTests
         await TestCharacterMap(log);
         await TestHelium(log, baseDir);
         if (log.Any(x => x.StartsWith("FAIL"))) throw new Exception("Fixture tests failed.");
+    }
+
+    static void TestLocalInput(List<string> log)
+    {
+        var sent = new List<ActionData>();
+        using var viewer = new Viewer("Input test", true, sent.Add, browser: true);
+        using var local = new Form { ShowInTaskbar = false, Text = "Local input test" };
+        using var image = new Bitmap(480, 300);
+        using var stream = new MemoryStream();
+        image.Save(stream, System.Drawing.Imaging.ImageFormat.Jpeg);
+        viewer.Display(stream.ToArray());
+        viewer.Show();
+        viewer.Activate();
+        viewer.Focus();
+        viewer.Update();
+        void Deliver()
+        {
+            SendMessage(viewer.Handle, 0x102, 'x', 1);
+            SendMessage(viewer.Handle, 0x100, (int)Keys.Enter, 1);
+            SendMessage(viewer.Handle, 0x201, 1, (100 << 16) | 100);
+            SendMessage(viewer.Handle, 0x202, 0, (100 << 16) | 100);
+            viewer.Shortcut(Keys.Control | Keys.T);
+        }
+        Deliver();
+        if (!new[] { ActionCode.Text, ActionCode.Key, ActionCode.LeftDown, ActionCode.LeftUp, ActionCode.Browser }
+            .All(code => sent.Any(input => input.Code == code))) throw new Exception("Focused viewer dropped input.");
+        local.Show();
+        local.Activate();
+        local.Focus();
+        sent.Clear();
+        Deliver();
+        if (sent.Count != 0) throw new Exception("Background viewer forwarded input.");
+        log.Add("PASS  Only the focused viewer forwards local keys, clicks and browser shortcuts");
     }
 
     // Read back the two isolated fixture windows, never the surrounding desktop.
@@ -204,6 +238,13 @@ internal static class AppTests
                 await Task.Delay(350);
                 void Press(Keys keys)
                 {
+                    // Both simulated PCs share one desktop. Restore the local
+                    // test viewer if the isolated browser took focus.
+                    if (Windows.GetForegroundWindow() != viewer.Handle)
+                    {
+                        viewer.Activate();
+                        viewer.Focus();
+                    }
                     if (!viewer.Shortcut(keys)) throw new Exception("Viewer did not accept shortcut " + keys);
                 }
                 if (new ActionData(ActionCode.Browser, Value: 34014).Deliver(key)) throw new Exception("Raw menu ID accepted.");
@@ -341,7 +382,7 @@ internal static class AppTests
                 }
                 await OpenEntry();
                 fullscreen = true;
-                for (int i = 0; i < 70 && host.Sharing; i++) await Task.Delay(25);
+                for (int i = 0; i < 24 && host.Sharing; i++) await Task.Delay(25);
                 if (host.Sharing || join.Viewing || !Windows.IsIconic(slot.Handle) || slot.Hardware)
                     throw new Exception("Alt+Tab kept playing in fullscreen.");
                 fullscreen = false;

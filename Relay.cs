@@ -132,6 +132,12 @@ internal sealed partial class Relay
                             a => { if (rx != Guid.Empty) _ = link.Send(Kind.Input, rx, a.Pack()); }, BrowserKeys.Supports(offer.App))
                         { Arrival = dropped ? (edge, p.Data[0]) : null };
                         viewer.FormClosed += (_, _) => ReturnViewer();
+                        if (receiveOnly)
+                            viewer.Deactivate += (sender, _) =>
+                            {
+                                if (!disposed && ui.IsHandleCreated)
+                                    ui.BeginInvoke(() => { if (!disposed && viewer == sender && fullscreen()) ReturnViewer(); });
+                            };
                         viewer.Resize += (_, _) =>
                         {
                             if (viewer?.WindowState == FormWindowState.Minimized)
@@ -217,6 +223,7 @@ internal sealed partial class Relay
 
     async Task AcceptWindow()
     {
+        if (receiveOnly) watch.Interval = 125;
         refining = null;
         sourcePixels = Size.Empty;
         firstFrame = false;
@@ -366,6 +373,7 @@ internal sealed partial class Relay
     {
         if (viewer == null && selected == null) return;
         var v = viewer; viewer = null;
+        if (receiveOnly && !disposed) watch.Interval = 1000;
         refining = null;
         sourcePixels = Size.Empty;
         var id = pending != Guid.Empty ? pending : rx;
