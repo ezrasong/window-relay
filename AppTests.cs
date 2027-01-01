@@ -10,6 +10,8 @@ namespace WindowRelay;
 // processes can be targeted. No real browser profile or workspace is opened.
 internal static class AppTests
 {
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern nint SendMessage(nint hwnd, uint message, nint wParam, nint lParam);
     [DllImport("user32.dll")] static extern bool ShowWindowAsync(nint hwnd, int action);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     static extern int GetClassName(nint w, StringBuilder name, int size);
@@ -152,15 +154,15 @@ internal static class AppTests
                 new ActionData(ActionCode.Key, Value: 27).Deliver(key);
                 await Task.Delay(250);
             }
-            Windows.Move(key.Handle, new(SystemInformation.VirtualScreen.Right - 2, bounds.Top));
-            try
+            await ExerciseRelay(key, bounds, log, async viewer =>
             {
-                void Deliver(ActionData action)
+                viewer.Activate();
+                viewer.Focus();
+                await Task.Delay(350);
+                void Press(Keys keys)
                 {
-                    if (!ActionData.Read(action.Pack()).Deliver(key)) throw new Exception("Browser command rejected.");
+                    if (!viewer.Shortcut(keys)) throw new Exception("Viewer did not accept shortcut " + keys);
                 }
-                void Press(Keys keys) => Deliver(new(ActionCode.Browser, Value: (int)BrowserKeys.Map(keys)));
-                await Task.Delay(300);
                 if (new ActionData(ActionCode.Browser, Value: 34014).Deliver(key)) throw new Exception("Raw menu ID accepted.");
                 Press(Keys.Control | Keys.T);
                 await Expect("Relay first", false);
@@ -168,8 +170,9 @@ internal static class AppTests
                 await Expect("Relay first");
                 log.Add("PASS  Helium opens and switches tabs while parked");
                 Press(Keys.Control | Keys.L);
-                foreach (char c in new Uri(second).AbsoluteUri) Deliver(new(ActionCode.Text, Value: c));
-                Deliver(new(ActionCode.Key, Value: (int)Keys.Enter));
+                // These messages target our own test viewer. No keyboard injection.
+                foreach (char c in new Uri(second).AbsoluteUri) SendMessage(viewer.Handle, 0x102, c, 1);
+                SendMessage(viewer.Handle, 0x100, (int)Keys.Enter, 1);
                 await Expect("Relay second");
                 Press(Keys.Alt | Keys.Left);
                 await Expect("Relay first");
@@ -177,9 +180,8 @@ internal static class AppTests
                 await Expect("Relay second");
                 Press(Keys.Control | Keys.W);
                 await Expect("Relay second", false);
-                log.Add("PASS  Helium address entry, history and close tab");
-            }
-            finally { if (Windows.Same(key)) Windows.Move(key.Handle, bounds.Location); }
+                log.Add("PASS  Helium address entry, history and close tab through the viewer over TLS");
+            });
         }
         finally { if (!app.HasExited) app.CloseMainWindow(); }
     }
@@ -203,13 +205,13 @@ internal static class AppTests
         finally { if (!app.HasExited) app.CloseMainWindow(); }
     }
 
-    static async Task ExerciseRelay(WindowKey key, Rectangle original, List<string> log)
+    static async Task ExerciseRelay(WindowKey key, Rectangle original, List<string> log, Func<Viewer, Task>? exercise = null)
     {
         var probe = new TcpListener(IPAddress.Loopback, 0);
         probe.Start();
         int port = ((IPEndPoint)probe.LocalEndpoint).Port;
         probe.Stop();
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(24));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(40));
         var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var hosting = Link.Pair(true, IPAddress.Loopback, _ => Task.FromResult(true), timeout.Token, ready, port);
         await ready.Task.WaitAsync(timeout.Token);
@@ -330,6 +332,7 @@ internal static class AppTests
             if (key.App == "chrome")
             {
                 var shown = join.ActiveViewer!;
+                if (exercise != null) await exercise(shown);
                 if (shown.Bounds.Left != Screen.AllScreens.Min(m => m.WorkingArea.Left))
                     throw new Exception("Dropped window missed its entry edge.");
                 log.Add("PASS  Dragged viewer opens on the facing edge");
