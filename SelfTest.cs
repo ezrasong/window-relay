@@ -234,6 +234,12 @@ internal static class SelfTest
         Check(Windows.Covers(r, r) && Windows.Covers(Rectangle.Inflate(r, 8, 8), r) &&
             !Windows.Covers(new Rectangle(-1900, 0, 800, 800), r), "Fullscreen and overscan on secondary display");
         var area = new Rectangle(-1920, 30, 1920, 1020);
+        Check(Viewer.FitInside(new(1820, 990), new(1920, 1040)) == new Size(1820, 990) &&
+            Viewer.FitInside(new(1920, 1200), new(1440, 900)) == new Size(1440, 900) &&
+            Viewer.FitInside(new(1920, 1080), new(1600, 840)) == new Size(1493, 840),
+            "Preserve frame pixels when possible and fit smaller displays without cropping");
+        Check(Enumerable.Range(0, 1919).All(i => Viewer.Coordinate(i + 7, 7, 1919) * 1919 / 65536 == i),
+            "Pointer positions round-trip exactly across the entire tab strip");
         Check(Viewer.Landing(area, new Size(800, 600), Edge.Left, 0) == area.Location &&
             Viewer.Landing(area, new Size(800, 600), Edge.Right, 255) == new Point(-800, 450),
             "Edge placement accounts for negative coordinates and the taskbar");

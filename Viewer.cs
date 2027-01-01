@@ -218,7 +218,6 @@ internal sealed class Viewer : Form
     void Fit(Size size)
     {
         if (fitted) return;
-        fitted = true;
         if (WindowState != FormWindowState.Normal) return;
         var a = Screen.FromControl(this).WorkingArea;
         if (Arrival is { } entry)
@@ -227,14 +226,22 @@ internal sealed class Viewer : Form
                 .First().WorkingArea;
             StartPosition = FormStartPosition.Manual;
         }
-        var scale = Math.Min(1, Math.Min(a.Width * .82 / size.Width, a.Height * .8 / size.Height));
-        ClientSize = new Size((int)(size.Width * scale), (int)(size.Height * scale));
+        // Fit once, without telling the sender to rearrange tabs or sidebars.
+        var frame = Size - ClientSize;
+        ClientSize = FitInside(size, a.Size - frame);
         if (Arrival is { } landing) Location = Landing(a, Size, landing.Side, landing.Height);
+        else if (Visible) Location = new(a.Left + (a.Width - Width) / 2, a.Top + (a.Height - Height) / 2);
+        fitted = true;
+    }
+    internal static Size FitInside(Size source, Size available)
+    {
+        var scale = Math.Min(1, Math.Min((double)available.Width / source.Width, (double)available.Height / source.Height));
+        return new(Math.Max(1, (int)Math.Round(source.Width * scale)), Math.Max(1, (int)Math.Round(source.Height * scale)));
     }
     Rectangle Viewport(Size size)
     {
         double scale = Math.Min((double)ClientSize.Width / size.Width, (double)ClientSize.Height / size.Height);
-        int w = (int)(size.Width * scale), h = (int)(size.Height * scale);
+        int w = Math.Max(1, (int)Math.Round(size.Width * scale)), h = Math.Max(1, (int)Math.Round(size.Height * scale));
         return new Rectangle((ClientSize.Width - w) / 2, (ClientSize.Height - h) / 2, w, h);
     }
     protected override void OnPaintBackground(PaintEventArgs e) { if (!Hardware) base.OnPaintBackground(e); }
@@ -242,11 +249,18 @@ internal sealed class Viewer : Form
     {
         if (image == null) return;
         viewport = Viewport(image.Size);
+        if (viewport.Size == image.Size)
+        {
+            e.Graphics.DrawImageUnscaled(image, viewport.Location);
+            return;
+        }
         e.Graphics.InterpolationMode = InterpolationMode.Bilinear;
         e.Graphics.DrawImage(image, viewport);
     }
-    static int Coordinate(int point, int offset, int size) =>
-        (int)Math.Clamp((long)(point - offset) * 65536 / size, 0, 65535);
+    // Sample the pixel center so the sender's integer conversion doesn't
+    // shift most clicks one pixel up and left when displaying at 1:1.
+    internal static int Coordinate(int point, int offset, int size) =>
+        (int)Math.Clamp(((long)(point - offset) * 65536 + 32768) / size, 0, 65535);
 
     void Pointer(ActionCode kind, Point p, int value = 0)
     {
