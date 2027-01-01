@@ -44,6 +44,10 @@ internal static class Benchmark
                     Windows.SetWindowPos(source.Handle, 1, source.Left, source.Top, target.Width, target.Height, 0x10);
                 int frames = 0;
                 int idleFrames = 0;
+                int movingDetails = 0;
+                long detailBytes = 0;
+                StillFrame? still = null;
+                Size pixels = Size.Empty;
                 long bytes = 0;
                 string? failure = null;
                 var draw = Task.Run(async () =>
@@ -66,6 +70,7 @@ internal static class Benchmark
                 }
                 using var capture = new Capture(source.Handle, () => true, data => Post(() =>
                 {
+                    still = null;
                     if (stop.IsCancellationRequested) { idleFrames++; return; }
                     if (!viewer.Display(data)) return;
                     if (!viewer.Visible)
@@ -82,7 +87,17 @@ internal static class Benchmark
                     viewer.Update();
                     frames++;
                     bytes += data.Length;
-                }), message => failure = message, 120);
+                }), message => failure = message, 120, layout: size => Post(() =>
+                {
+                    pixels = size;
+                    viewer.SetLayout(new WindowLayout(size, WindowLayout.DpiOf(source.Handle)));
+                }), detail: part =>
+                {
+                    if (!stop.IsCancellationRequested) Interlocked.Increment(ref movingDetails);
+                    Interlocked.Add(ref detailBytes, part.Length);
+                    var rgb = (still ??= new StillFrame(pixels)).Append(part);
+                    return rgb == null ? Task.CompletedTask : Post(() => viewer.PresentStill(pixels, rgb));
+                });
                 await Task.Delay(1500);
                 frames = 0; bytes = 0;
                 var cpu = process.TotalProcessorTime;
@@ -97,6 +112,7 @@ internal static class Benchmark
                 idleFrames = 0;
                 await Task.Delay(1000);
                 File.WriteAllText(report, $"{viewer.ClientSize.Width} x {viewer.ClientSize.Height}, GPU video: {viewer.Hardware} {capture.FallbackReason} {frames / seconds:F1} fps, {bytes * 8 / seconds / 1e6:F2} Mbps, {1000 * consumed / frames:F2} CPU ms/frame, {consumed / seconds:F2} CPU cores, {frames} frames in {seconds:F2}s, {idleFrames} frames in 1s still");
+                File.AppendAllText(report, $"\nLossless blocks during motion: {movingDetails}, correction bytes: {detailBytes}, still displayed: {viewer.ShowingStill}");
                 exit = 0;
             }
             catch (Exception ex) { File.WriteAllText(report, ex.ToString()); }

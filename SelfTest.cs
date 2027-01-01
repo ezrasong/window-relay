@@ -438,6 +438,36 @@ internal static class SelfTest
         left.Dispose();
         try { await right.Read(); throw new Exception("Unexpected data"); }
         catch (IOException) { Check(true, "Disconnect detection"); }
+        await TestInterruptedStill();
+    }
+
+    static async Task TestInterruptedStill()
+    {
+        using var sample = new SampleWindow { ClientSize = new Size(640, 360) };
+        sample.Show();
+        int blocks = 0;
+        var full = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var motion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Capture? active = null;
+        using var capture = new Capture(sample.Handle, () => true, _ =>
+        {
+            active?.Acknowledge();
+            if (Volatile.Read(ref blocks) >= 2) motion.TrySetResult();
+            return Task.CompletedTask;
+        }, error => full.TrySetException(new Exception(error)), 120, flowControl: true, detail: _ =>
+        {
+            // Simulate a busy receiver. Withhold all detail acknowledgements.
+            if (Interlocked.Increment(ref blocks) == 2) full.TrySetResult();
+            return Task.CompletedTask;
+        });
+        active = capture;
+        await full.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await Task.Delay(80);
+        Check(Volatile.Read(ref blocks) == 2, "Only two lossless blocks can queue behind a slow peer");
+        sample.BackColor = Color.Navy;
+        sample.Refresh();
+        await motion.Task.WaitAsync(TimeSpan.FromMilliseconds(600));
+        Check(Volatile.Read(ref blocks) == 2, "New motion preempts a stalled lossless transfer without waiting for acknowledgements");
     }
     static void TestStill()
     {
