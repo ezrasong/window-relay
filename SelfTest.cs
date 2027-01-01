@@ -273,6 +273,23 @@ internal static class SelfTest
         await left.Send(Kind.Start, id, offer.Pack());
         var request = await right.Read();
         Check(request.Type == Kind.Start && Offer.Read(request.Data) == offer, "Window offer preserves Unicode and dotted app names");
+        var layout = new WindowLayout(new(2500, 1500), 120);
+        await left.Send(Kind.Layout, id, layout.Pack());
+        var sizing = await right.Read();
+        Check(sizing.Type == Kind.Layout && sizing.Id == id && WindowLayout.Read(sizing.Data) == layout,
+            "Source size before video downscaling and DPI travel together over TLS");
+        Check(layout.At(96) == new Size(2000, 1200) && layout.At(144) == new Size(3000, 1800) &&
+            layout.At(120) == layout.Pixels && layout.ToSource(new(1200, 900), 144) == new Size(1000, 750),
+            "100%, 125% and 150% display sizes and reverse resize mapping");
+        Check(new WindowLayout(new(941, 501), 96).At(144) == new Size(1412, 752) &&
+            Viewer.FitInside(layout.At(192), new(1920, 1080)) == new Size(1800, 1080),
+            "Fractional sizes round once and 200% windows fit smaller screens");
+        foreach (var bad in new byte[][] { [1], [1, 0, 2, 0, 0, 0], [1, 0, 2, 0, 255, 255], [0, 32, 0, 32, 96, 0] })
+        {
+            try { WindowLayout.Read(bad); throw new Exception("Invalid window layout accepted"); }
+            catch (InvalidDataException) { }
+        }
+        Check(true, "Truncated, oversized and invalid DPI data rejected");
         foreach (var bad in new byte[][] { [1], [2, 97], [1, 0xff], [1, 47, 97], [0, 0] })
         {
             try { Offer.Read(bad); throw new Exception("Invalid window offer accepted"); }
@@ -380,6 +397,26 @@ internal static class SelfTest
             viewer.WindowState = FormWindowState.Maximized;
             Check(viewer.RectangleToScreen(viewer.ClientRectangle) == Screen.FromControl(viewer).WorkingArea,
                 "Maximized frame respects the taskbar");
+            using var scaled = new Viewer("Mixed DPI", false, _ => throw new Exception());
+            var source = new WindowLayout(new(600, 300), 144);
+            scaled.SetLayout(source);
+            scaled.Display(msg.Data);
+            scaled.Show();
+            var wanted = Viewer.FitInside(source.At(WindowLayout.DpiOf(scaled.Handle)), Screen.FromControl(scaled).WorkingArea.Size);
+            Check(scaled.ClientSize == wanted, $"Viewer uses the source layout and local DPI ({wanted})");
+            int initialDpi = WindowLayout.DpiOf(scaled.Handle);
+            foreach (var display in Screen.AllScreens)
+            {
+                var areaOnDisplay = display.WorkingArea;
+                if (areaOnDisplay.Width < 850 || areaOnDisplay.Height < 520) continue;
+                scaled.Location = new Point(areaOnDisplay.Left + 10, areaOnDisplay.Top + 10);
+                int currentDpi = WindowLayout.DpiOf(scaled.Handle);
+                var logical = source.At(currentDpi);
+                if (currentDpi == initialDpi) continue;
+                Check(Math.Abs(scaled.Width - logical.Width) <= 1 && Math.Abs(scaled.Height - logical.Height) <= 1,
+                    $"Moving across monitors keeps the logical size ({initialDpi} -> {currentDpi} DPI, expected {logical}, got {scaled.Size})");
+                break;
+            }
         }
         if (Video.Installed) await TestVideo(sample);
         sample.Close();

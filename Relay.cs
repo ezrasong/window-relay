@@ -144,6 +144,9 @@ internal sealed partial class Relay
                         capture.Dispose();
                         BeginCapture(source, tx, 0);
                         break;
+                    case Kind.Layout when p.Id == rx && viewer != null:
+                        viewer.SetLayout(WindowLayout.Read(p.Data));
+                        break;
                     case Kind.Frame when p.Id == rx && viewer != null:
                         if (jpegOnly && p.Data[0] == 1) break;
                         bool presented;
@@ -295,7 +298,8 @@ internal sealed partial class Relay
             capture = new Capture(key.Handle, () => Windows.Eligible(key), frame => link.Send(Kind.Frame, id, frame),
                 error => { if (ui.IsHandleCreated && !ui.IsDisposed) ui.BeginInvoke((Action)(() => { if (tx == id) Recall(error); })); },
                 rate, flowControl: true,
-                popups: browserPopups && BrowserKeys.Supports(key.App) && Windows.BrowserFrame(key.Handle));
+                popups: browserPopups && BrowserKeys.Supports(key.App) && Windows.BrowserFrame(key.Handle),
+                layout: pixels => link.Send(Kind.Layout, id, new WindowLayout(pixels, WindowLayout.DpiOf(key.Handle)).Pack()));
         }
         catch (Exception ex) { Recall("Cannot start capture. " + ex.Message); }
     }

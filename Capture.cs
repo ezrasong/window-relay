@@ -63,6 +63,8 @@ internal sealed class Capture : IDisposable
     WindowsSize size;
     readonly Func<bool> permitted;
     readonly Func<byte[], Task> send;
+    readonly Func<Size, Task>? layout;
+    Size announced;
     readonly Action<string> end;
     readonly SemaphoreSlim arrived = new(0, 1);
     readonly SemaphoreSlim? credits;
@@ -80,9 +82,10 @@ internal sealed class Capture : IDisposable
     readonly CancellationTokenSource stop = new();
     int disposed;
     long next;
-    public Capture(nint hwnd, Func<bool> permitted, Func<byte[], Task> send, Action<string> end, int frameRate = 0, bool flowControl = false, bool popups = false)
+    public Capture(nint hwnd, Func<bool> permitted, Func<byte[], Task> send, Action<string> end, int frameRate = 0, bool flowControl = false, bool popups = false, Func<Size, Task>? layout = null)
     {
         this.permitted = permitted; this.send = send; this.end = end;
+        this.layout = layout;
         fps = Video.Rate(frameRate);
         software = frameRate == 0 || !Video.Installed;
         if (flowControl) credits = new SemaphoreSlim(2, 2);
@@ -188,6 +191,11 @@ internal sealed class Capture : IDisposable
             pool.Recreate(device, DirectXPixelFormat.B8G8R8A8UIntNormalized, 2, s);
             Acknowledge();
             return;
+        }
+        if (layout != null && (s.Width != announced.Width || s.Height != announced.Height))
+        {
+            announced = new Size(s.Width, s.Height);
+            await layout(announced).WaitAsync(stop.Token);
         }
         var now = Stopwatch.GetTimestamp();
         if (!software)

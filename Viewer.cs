@@ -88,6 +88,14 @@ internal sealed partial class Viewer : Form
     public string AppName { get; }
     internal (Edge Side, byte Height)? Arrival { get; init; }
     bool fitted;
+    WindowLayout? layout;
+    internal void SetLayout(WindowLayout next)
+    {
+        // A reused Alt+Tab viewer remembers its size unless the source changed
+        // while it was idle. A live resize must not bounce back to the sender.
+        if (viewport.IsEmpty && layout != next) fitted = false;
+        layout = next;
+    }
     System.Windows.Forms.Timer? resizeDelay;
 
     // Resize the captured app only once the user has settled on a size.
@@ -103,7 +111,10 @@ internal sealed partial class Viewer : Form
             {
                 resizeDelay.Stop();
                 if (Visible && WindowState != FormWindowState.Minimized && !viewport.IsEmpty)
-                    send(new(ActionCode.Resize, ClientSize.Width, ClientSize.Height));
+                {
+                    var target = layout?.ToSource(ClientSize, WindowLayout.DpiOf(Handle)) ?? ClientSize;
+                    send(new(ActionCode.Resize, target.Width, target.Height));
+                }
             };
         }
         resizeDelay.Stop();
@@ -158,6 +169,7 @@ internal sealed partial class Viewer : Form
     bool held;
     public Viewer(string app, bool control, Action<ActionData> send, bool browser = false)
     {
+        AutoScaleMode = AutoScaleMode.Dpi;
         this.send = send; this.control = control; this.browser = browser;
         AppName = app;
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? SystemIcons.Application;
@@ -225,7 +237,11 @@ internal sealed partial class Viewer : Form
             a = Screen.AllScreens.OrderBy(screen => entry.Side == Edge.Left ? screen.Bounds.Left : -screen.Bounds.Right)
                 .First().WorkingArea;
             StartPosition = FormStartPosition.Manual;
+            // Create the hidden viewer on the receiving monitor before asking
+            // Windows for its per-monitor DPI. The dashboard can be elsewhere.
+            Location = new(a.Left + Math.Max(0, (a.Width - Width) / 2), a.Top + Math.Max(0, (a.Height - Height) / 2));
         }
+        if (layout is { } source) size = source.At(WindowLayout.DpiOf(Handle));
         // Fit once, without telling the sender to rearrange tabs or sidebars.
         var frame = localCaption ? Size - ClientSize : Size.Empty;
         Size = FitInside(size, a.Size - frame) + frame;
@@ -240,6 +256,10 @@ internal sealed partial class Viewer : Form
     }
     Rectangle Viewport(Size size)
     {
+        // NVENC rounds each axis up to an even number. Avoid a one-pixel
+        // letterbox along a native-sized tab strip.
+        if (Math.Abs(ClientSize.Width - size.Width) <= 1 && Math.Abs(ClientSize.Height - size.Height) <= 1)
+            return ClientRectangle;
         double scale = Math.Min((double)ClientSize.Width / size.Width, (double)ClientSize.Height / size.Height);
         int w = Math.Max(1, (int)Math.Round(size.Width * scale)), h = Math.Max(1, (int)Math.Round(size.Height * scale));
         return new Rectangle((ClientSize.Width - w) / 2, (ClientSize.Height - h) / 2, w, h);

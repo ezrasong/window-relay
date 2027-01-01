@@ -189,10 +189,12 @@ internal static class Windows
             target.Width is < 240 or > 8192 || target.Height is < 120 or > 8192) return false;
         var outer = Bounds(key.Handle);
         var frame = Frame(key.Handle);
-        double scale = Math.Min(1, Math.Min(1920d / target.Width, 1200d / target.Height));
+        // A high-DPI source needs more layout pixels than the stream carries.
+        // Bound the app surface separately from the 1920 x 1200 video budget.
+        double scale = Math.Min(1, Math.Min(3840d / target.Width, 2400d / target.Height));
         int width = (int)Math.Round(target.Width * scale) + outer.Width - frame.Width;
         int height = (int)Math.Round(target.Height * scale) + outer.Height - frame.Height;
-        if (width < 180 || height < 100 || width > 2048 || height > 1328) return false;
+        if (width < 180 || height < 100 || width > 3968 || height > 2528) return false;
         return SetWindowPos(key.Handle, 0, 0, 0, width, height, 0x4016); // async, keep position, z-order and focus
     }
 

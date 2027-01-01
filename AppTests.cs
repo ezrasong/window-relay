@@ -122,16 +122,18 @@ internal static class AppTests
 
     static void CheckTabStrip(Bitmap before, Bitmap after, Bitmap remote, List<string> log)
     {
-        if (before.Size != after.Size || Math.Abs(remote.Width - after.Width) > 1 || Math.Abs(remote.Height - after.Height) > 1)
+        if (before.Size != after.Size)
             throw new Exception($"Shared window size changed: {before.Size} -> {after.Size}, receiver {remote.Size}");
+        using var original = new Bitmap(before, remote.Size);
+        using var updated = new Bitmap(after, remote.Size);
         int changed = 0, matched = 0;
         // Compare the pixels that actually changed in the source tab row.
         // Allow one pixel for even video dimensions and some compression noise.
         for (int y = 5; y < 36; y++)
         {
-            for (int x = 10; x < after.Width - 10; x++)
+            for (int x = 10; x < remote.Width - 10; x++)
             {
-                int old = before.GetPixel(x, y).G, current = after.GetPixel(x, y).G;
+                int old = original.GetPixel(x, y).G, current = updated.GetPixel(x, y).G;
                 if (Math.Abs(old - current) < 35) continue;
                 changed++;
                 if (Math.Abs(remote.GetPixel(x, y).G - current) < Math.Abs(old - current) / 2) matched++;
@@ -375,16 +377,18 @@ internal static class AppTests
             if (!join.Viewing || !host.Sharing || Windows.Bounds(key.Handle).Location == original.Location)
                 throw new Exception("No visible handoff for " + key.App);
             log.Add("INFO  " + key.App + (join.HardwareViewing ? " Direct3D video" : " JPEG"));
-            if (key.App == "code")
+            if (key.App is "code" or "helium" or "chrome")
             {
                 var view = join.ActiveViewer!;
-                using var source = await ReadFrame(key.Handle);
-                using var received = await ReadFrame(view.Handle);
-                var expected = Viewer.FitInside(source.Size, Screen.FromControl(view).WorkingArea.Size);
-                if (view.ClientSize != view.Size || Math.Abs(expected.Width - received.Width) > 2 ||
-                    Math.Abs(expected.Height - received.Height) > 2)
-                    throw new Exception($"Unexpected Electron frame: {expected} -> {received.Size}");
-                log.Add("PASS  VS Code has a single frame at the expected display size");
+                var source = Windows.Frame(key.Handle).Size;
+                int sourceDpi = WindowLayout.DpiOf(key.Handle), localDpi = WindowLayout.DpiOf(view.Handle);
+                var ratio = (double)localDpi / sourceDpi;
+                var expected = Viewer.FitInside(new((int)Math.Round(source.Width * ratio), (int)Math.Round(source.Height * ratio)),
+                    Screen.FromControl(view).WorkingArea.Size);
+                if (view.ClientSize != view.Size || Math.Abs(expected.Width - view.Width) > 1 ||
+                    Math.Abs(expected.Height - view.Height) > 1)
+                    throw new Exception($"Unexpected {key.App} frame at {sourceDpi} -> {localDpi} DPI: {source} expected {expected}, got {view.Size}");
+                log.Add($"PASS  {key.App} single frame at {sourceDpi} -> {localDpi} DPI: {source} -> {view.Size}");
             }
             if (BrowserKeys.Supports(key.App))
             {
@@ -393,8 +397,10 @@ internal static class AppTests
                 if (shown.Bounds.Left != Screen.AllScreens.Min(m => m.WorkingArea.Left))
                     throw new Exception("Dropped window missed its entry edge.");
                 log.Add("PASS  Dragged viewer opens on the facing edge");
-                var target = new Size(786, 508);
-                shown.ClientSize = target;
+                shown.ClientSize = new Size(786, 508);
+                double ratio = (double)WindowLayout.DpiOf(key.Handle) / WindowLayout.DpiOf(shown.Handle);
+                var target = new Size((int)Math.Round(786 * ratio, MidpointRounding.AwayFromZero),
+                    (int)Math.Round(508 * ratio, MidpointRounding.AwayFromZero));
                 for (int i = 0; i < 60 && Windows.Frame(key.Handle).Size != target; i++) await Task.Delay(35);
                 if (Windows.Frame(key.Handle).Size != target)
                     throw new Exception("Parked window resize failed: " + Windows.Frame(key.Handle));
