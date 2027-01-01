@@ -16,14 +16,23 @@ internal static class Benchmark
         {
             e.Graphics.Clear(Color.MidnightBlue);
             for (int i = 0; i < 32; ++i)
-                e.Graphics.FillRectangle(Brushes.SkyBlue, (int)((Environment.TickCount64 + i * 37) % 1200), i * 22, 68, 16);
+                e.Graphics.FillRectangle(Brushes.SkyBlue, (int)((Environment.TickCount64 + i * 37) % Math.Max(1, ClientSize.Width - 80)),
+                    i * (ClientSize.Height / 32), 68, 16);
         }
     }
 
-    public static int Run(string report)
+    public static int Run(string report, bool ultrawide)
     {
         using var source = new Motion { ClientSize = new Size(1280, 720), Text = "Window Relay motion test", ShowInTaskbar = false };
         using var viewer = new Viewer("Benchmark", false, _ => { });
+        var target = new Size(3440, 1440);
+        if (ultrawide)
+        {
+            var screen = Screen.AllScreens.MaxBy(s => s.WorkingArea.Width)!;
+            source.FormBorderStyle = FormBorderStyle.None;
+            source.StartPosition = viewer.StartPosition = FormStartPosition.Manual;
+            source.Location = viewer.Location = screen.WorkingArea.Location + new Size(0, 10);
+        }
         using var process = Process.GetCurrentProcess();
         int exit = 1;
         source.Shown += async (_, _) =>
@@ -31,6 +40,8 @@ internal static class Benchmark
             using var stop = new CancellationTokenSource();
             try
             {
+                if (ultrawide)
+                    Windows.SetWindowPos(source.Handle, 1, source.Left, source.Top, target.Width, target.Height, 0x10);
                 int frames = 0;
                 int idleFrames = 0;
                 long bytes = 0;
@@ -57,7 +68,17 @@ internal static class Benchmark
                 {
                     if (stop.IsCancellationRequested) { idleFrames++; return; }
                     if (!viewer.Display(data)) return;
-                    if (!viewer.Visible) viewer.Show();
+                    if (!viewer.Visible)
+                    {
+                        viewer.Show();
+                        if (ultrawide)
+                        {
+                            Windows.SetWindowPos(viewer.Handle, 1, 0, 0, 0, 0, 0x13);
+                            if (source.ClientSize != target || viewer.ClientSize != target ||
+                                (viewer.Hardware && Video.ReadSize(data) != target))
+                                failure = $"Expected 3440 x 1440. Source {source.ClientSize}, viewer {viewer.ClientSize}.";
+                        }
+                    }
                     viewer.Update();
                     frames++;
                     bytes += data.Length;
@@ -75,7 +96,7 @@ internal static class Benchmark
                 await Task.Delay(250);
                 idleFrames = 0;
                 await Task.Delay(1000);
-                File.WriteAllText(report, $"GPU video: {viewer.Hardware} {capture.FallbackReason} {frames / seconds:F1} fps, {bytes * 8 / seconds / 1e6:F2} Mbps, {1000 * consumed / frames:F2} CPU ms/frame, {consumed / seconds:F2} CPU cores, {frames} frames in {seconds:F2}s, {idleFrames} frames in 1s still");
+                File.WriteAllText(report, $"{viewer.ClientSize.Width} x {viewer.ClientSize.Height}, GPU video: {viewer.Hardware} {capture.FallbackReason} {frames / seconds:F1} fps, {bytes * 8 / seconds / 1e6:F2} Mbps, {1000 * consumed / frames:F2} CPU ms/frame, {consumed / seconds:F2} CPU cores, {frames} frames in {seconds:F2}s, {idleFrames} frames in 1s still");
                 exit = 0;
             }
             catch (Exception ex) { File.WriteAllText(report, ex.ToString()); }

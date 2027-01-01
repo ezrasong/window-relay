@@ -5,10 +5,10 @@ static class Program
     static void Main(string[] args)
     {
         ApplicationConfiguration.Initialize();
-        if (args.Length == 2 && args[0] is "--benchmark" or "--benchmark-pinned")
+        if (args.Length == 2 && args[0] is "--benchmark" or "--benchmark-pinned" or "--benchmark-ultrawide")
         {
             using var scheduling = new ReceiverScheduling(args[0] == "--benchmark-pinned");
-            Environment.ExitCode = Benchmark.Run(args[1]);
+            Environment.ExitCode = Benchmark.Run(args[1], args[0] == "--benchmark-ultrawide");
             return;
         }
         if (args.Length == 2 && args[0] is "--self-test" or "--app-test")
