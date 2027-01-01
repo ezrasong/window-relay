@@ -136,6 +136,22 @@ internal static class AppTests
             var key = Windows.Identify(app.MainWindowHandle, []);
             if (key == null || key.Pid != app.Id) throw new Exception("Unexpected browser fixture.");
             var bounds = Windows.Bounds(key.Handle);
+            if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 26100))
+            {
+                await Task.Delay(400);
+                var click = new ActionData(ActionCode.RightDown, 16384, 32768);
+                click.Deliver(key);
+                (click with { Code = ActionCode.RightUp }).Deliver(key);
+                await Task.Delay(450);
+                var frame = Windows.Frame(key.Handle);
+                var at = new Point(frame.Left + frame.Width / 4 + 25, frame.Top + frame.Height / 2 + 15);
+                var menu = Windows.PopupAt(key, at);
+                if (menu == 0 || menu == key.Handle || Windows.PopupAt(key with { Pid = 0 }, at) != 0)
+                    throw new Exception("Failed to isolate Helium's context menu.");
+                log.Add("PASS  Helium popup hit testing checks the owner and process");
+                new ActionData(ActionCode.Key, Value: 27).Deliver(key);
+                await Task.Delay(250);
+            }
             Windows.Move(key.Handle, new(SystemInformation.VirtualScreen.Right - 2, bounds.Top));
             try
             {

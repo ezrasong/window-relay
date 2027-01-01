@@ -150,6 +150,8 @@ public partial class PanelView : Ui.UserControl
             "Let the other PC list and open any eligible window, including new ones.";
         if (Only) Input.IsChecked = false;
         Input.IsEnabled = !Only;
+        BrowserMenus.IsEnabled = !Only && OperatingSystem.IsWindowsVersionAtLeast(10, 0, 26100);
+        if (!BrowserMenus.IsEnabled) BrowserMenus.IsChecked = false;
         InputHint.Text = Only ? "Unavailable in receive-only mode." : "Let the other PC click and type in your shared window.";
     }
     internal void SetAddress(string address, string adapter)
@@ -281,6 +283,7 @@ public partial class PanelView : Ui.UserControl
                 if (Switcher.IsChecked == true)
                     Permission.Text += Only ? " Remote windows will appear in Alt+Tab." :
                         " The other PC can open any eligible window through Alt+Tab.";
+                if (BrowserMenus.IsChecked == true) Permission.Text += " Browser popups may be visible.";
                 Primary.Content = "Codes match";
                 Secondary.Focus();
                 break;

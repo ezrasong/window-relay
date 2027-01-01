@@ -114,6 +114,13 @@
                                     <TextBlock Style="{StaticResource Note}" Text="Bring it back when sharing stops." Margin="0,2,0,0"/>
                                 </StackPanel>
                             </CheckBox>
+                            <Border Style="{StaticResource Separator}" Margin="44,0,14,0"/>
+                            <CheckBox x:Name="BrowserMenus" Tag="&#xE8A3;" AutomationProperties.Name="Include browser popups for this session">
+                                <StackPanel>
+                                    <TextBlock Text="Include browser popups"/>
+                                    <TextBlock Style="{StaticResource Note}" Text="Share overlapping menus, suggestions and tool windows this session. These may reveal private information." Margin="0,2,0,0"/>
+                                </StackPanel>
+                            </CheckBox>
                         </StackPanel>
                     </Border>
                     <TextBlock FontWeight="SemiBold" Margin="0,20,0,5" Text="Blocked apps"/>

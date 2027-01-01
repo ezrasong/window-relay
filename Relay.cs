@@ -7,7 +7,7 @@ internal sealed partial class Relay
     readonly Link link;
     readonly Edge edge;
     readonly string[] denied;
-    readonly bool control;
+    readonly bool control, browserPopups;
     readonly bool park;
     readonly bool receiveOnly;
     readonly Func<bool> fullscreen;
@@ -60,8 +60,9 @@ internal sealed partial class Relay
     public string? ViewedApp => viewer?.AppName;
     public string? SharedApp => source == null ? null : Windows.AppName(source.App);
     public bool AwaitingFrame => started != 0;
-    public Relay(Control ui, Link link, Edge edge, string[] denied, bool control, bool park, Action<string> status, bool receiveOnly = false, Func<bool>? fullscreen = null, int frameRate = 60, Func<IEnumerable<WindowKey>>? enumerate = null)
+    public Relay(Control ui, Link link, Edge edge, string[] denied, bool control, bool park, Action<string> status, bool receiveOnly = false, Func<bool>? fullscreen = null, int frameRate = 60, Func<IEnumerable<WindowKey>>? enumerate = null, bool browserPopups = false)
     {
+        this.browserPopups = browserPopups && !receiveOnly;
         this.enumerate = enumerate;
         this.ui = ui; this.link = link; this.edge = edge; this.denied = denied;
         this.control = control; this.park = park; this.status = status;
@@ -191,7 +192,7 @@ internal sealed partial class Relay
                             if (parked && serving == Guid.Empty)
                                 reshaped |= Windows.ResizeFrame(source, new Size(action.X, action.Y));
                         }
-                        else action.Deliver(source);
+                        else action.Deliver(source, capture?.IncludesPopups == true);
                         break;
                 }
             }
@@ -293,7 +294,8 @@ internal sealed partial class Relay
         {
             capture = new Capture(key.Handle, () => Windows.Eligible(key), frame => link.Send(Kind.Frame, id, frame),
                 error => { if (ui.IsHandleCreated && !ui.IsDisposed) ui.BeginInvoke((Action)(() => { if (tx == id) Recall(error); })); },
-                rate, flowControl: true);
+                rate, flowControl: true,
+                popups: browserPopups && BrowserKeys.Supports(key.App) && Windows.BrowserFrame(key.Handle));
         }
         catch (Exception ex) { Recall("Cannot start capture. " + ex.Message); }
     }

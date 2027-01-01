@@ -302,7 +302,8 @@ internal sealed class Dashboard : Form
             using var scheduling = View.Only && !preview ? new ReceiverScheduling(View.PinCpu.IsChecked == true) : null;
             var blocked = Blocked();
             relay = new Relay(this, link, View.Side, blocked, View.AllowInput, View.Park.IsChecked == true, UpdateState, View.Only,
-                frameRate: View.FrameRate, enumerate: () => Available(blocked, false).Select(row => row.Key));
+                frameRate: View.FrameRate, enumerate: () => Available(blocked, false).Select(row => row.Key),
+                browserPopups: View.BrowserMenus.IsChecked == true);
             relay.PageReceived += View.ReceivePage;
             if (View.Switcher.IsChecked == true)
             {
@@ -330,7 +331,7 @@ internal sealed class Dashboard : Form
             relay?.Close(); relay = null; session = null; confirmation = null;
             if (!exiting)
             {
-                View.Input.IsChecked = View.Switcher.IsChecked = false;
+                View.Input.IsChecked = View.Switcher.IsChecked = View.BrowserMenus.IsChecked = false;
                 View.UpdateChoices([]);
                 View.Codes("\n");
                 View.Present(ScreenStep.Connect);

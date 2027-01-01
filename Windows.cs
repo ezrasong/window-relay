@@ -121,6 +121,28 @@ internal static class Windows
         { return null; }
     }
 
+    // Only route a point to a visible browser popup owned by this exact frame.
+    // Never use an arbitrary screen hit as an input target.
+    internal static nint PopupAt(WindowKey key, Point screenPoint)
+    {
+        if (!BrowserKeys.Supports(key.App) || !BrowserFrame(key.Handle)) return 0;
+        nint hit = 0, w = key.Handle;
+        for (int i = 0; i < 48; i++)
+        {
+            w = GetWindow(w, 3); // GW_HWNDPREV, towards the top of the stack
+            if (w == 0 || w == key.Handle) break;
+            if (!IsWindowVisible(w) || IsIconic(w) || !Bounds(w).Contains(screenPoint)) continue;
+            int exStyle = Style(w, -20);
+            if ((Style(w, -16) & 0x80000000) == 0 && (exStyle & 0x80) == 0) break;
+            if (GetWindowThreadProcessId(w, out uint pid) == 0 || pid != key.Pid ||
+                GetAncestor(w, 3) != key.Handle || (exStyle & 0x20) != 0 || !BrowserFrame(w) ||
+                Attribute(w, 14, out var cloaked, 4) != 0 || cloaked != 0 ||
+                !GetWindowDisplayAffinity(w, out var affinity) || affinity != 0) continue;
+            hit = w;
+        }
+        return hit;
+    }
+
     internal static bool BrowserFrame(nint w)
     {
         var name = new StringBuilder(64);

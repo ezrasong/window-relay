@@ -25,7 +25,7 @@ internal readonly record struct ActionData(ActionCode Code, int X = 0, int Y = 0
     static extern bool PostMessage(nint w, uint msg, nint param, nint data);
     [DllImport("user32.dll")] static extern uint MapVirtualKey(uint code, uint map);
     // The peer cannot select a handle, message, system shortcut or arbitrary virtual key.
-    public bool Deliver(WindowKey key)
+    public bool Deliver(WindowKey key, bool popups = false)
     {
         if (!Windows.Eligible(key)) return false;
         nint w = key.Handle;
@@ -52,9 +52,14 @@ internal readonly record struct ActionData(ActionCode Code, int X = 0, int Y = 0
         }
         if (X is < 0 or > 65535 || Y is < 0 or > 65535) return false;
         Rectangle f = Windows.Frame(w);
+        int sx = f.Left + X * f.Width / 65536, sy = f.Top + Y * f.Height / 65536;
+        if (popups)
+        {
+            nint popup = Windows.PopupAt(key, new Point(sx, sy));
+            if (popup != 0) w = popup;
+        }
         Point origin = new();
         if (!Windows.ClientToScreen(w, ref origin) || !Windows.GetClientRect(w, out var client)) return false;
-        int sx = f.Left + X * f.Width / 65536, sy = f.Top + Y * f.Height / 65536;
         int x = sx - origin.X, y = sy - origin.Y;
         if (!client.Rect.Contains(x, y)) return false;
         int point = (x & 65535) | (y << 16);
