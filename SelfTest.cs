@@ -273,6 +273,21 @@ internal static class SelfTest
         if (!b.IsEnabled || !b.IsVisible) throw new InvalidOperationException("Button unavailable: " + b.Name);
         b.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
     }
+    static int DashboardPort()
+    {
+        // The loopback dashboard uses one number for both protocols. Windows reserves different
+        // ephemeral ranges for TCP and UDP, so a free TCP port alone may not support discovery.
+        for (int attempt = 0; attempt < 32; attempt++)
+        {
+            using var tcp = new TcpListener(IPAddress.Loopback, 0);
+            tcp.Start();
+            int port = ((IPEndPoint)tcp.LocalEndpoint).Port;
+            using var udp = Discovery.Advertise(LanRoute.Loopback, null, port);
+            if (udp != null) return port;
+        }
+        throw new IOException("No shared TCP and UDP loopback port available for the dashboard test.");
+    }
+
     static async Task DashboardPairing(Dashboard form)
     {
         using var other = new Dashboard(true) { StartPosition = FormStartPosition.Manual, Location = new Point(-20000, -20000), ShowInTaskbar = false };
@@ -355,10 +370,7 @@ internal static class SelfTest
         Check(!b.AddressError.IsVisible, "Address feedback clears on edit");
         Press(b.Primary);
         Check(!b.AddressError.IsVisible && b.Placeholder.IsVisible, "Blank host address selects automatic discovery");
-        var probe = new TcpListener(IPAddress.Loopback, 0);
-        probe.Start();
-        int port = ((IPEndPoint)probe.LocalEndpoint).Port;
-        probe.Stop();
+        int port = DashboardPort();
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         Task hosting = form.RunTestPeer(true, port, ready);
