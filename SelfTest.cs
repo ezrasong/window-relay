@@ -24,7 +24,7 @@ internal static class SelfTest
             try
             {
                 TestWakeLan();
-                await TestSleepSync();
+                await TestPowerSync();
                 await Tests();
                 if (fixtures) await AppTests.Run(report, Path.GetDirectoryName(Path.GetFullPath(resultPath))!);
                 using var form = new Dashboard(true) { StartPosition = FormStartPosition.Manual, Location = new Point(-20000, -20000), ShowInTaskbar = false };
@@ -80,7 +80,7 @@ internal static class SelfTest
         Check(receiver.Receive(ref sender).SequenceEqual(WakeLan.Packet(mac)) && sender.Address.Equals(route.Local),
             "Wake sends one complete datagram from the selected adapter on loopback");
     }
-    static async Task TestSleepSync()
+    static async Task TestPowerSync()
     {
         Check(Dashboard.SleepAllowed(60_000, false, false, 60_000) &&
             !Dashboard.SleepAllowed(59_999, false, false, 90_000) &&
@@ -93,8 +93,8 @@ internal static class SelfTest
             !Dashboard.CanNotify(false, true, false, 1, 0) &&
             !Dashboard.CanNotify(false, false, true, 1, 0) &&
             !Dashboard.CanNotify(false, false, false, 1, 2), "Sleep never echoes a remote request or duplicate suspend event");
-        var a = new SleepPeer("02-AA-AA-AA-AA-AA", "02-BB-BB-BB-BB-BB");
-        var b = new SleepPeer(a.Target, a.Local);
+        var a = new PowerPeer("02-AA-AA-AA-AA-AA", "02-BB-BB-BB-BB-BB");
+        var b = new PowerPeer(a.Target, a.Local);
         var key = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32);
         string saved = a.Protect(key);
         Check(a.Open(saved)!.SequenceEqual(key) && b.Open(saved) == null && a.Open("bad data") == null,
@@ -102,9 +102,9 @@ internal static class SelfTest
         var left = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var right = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         int count = 0;
-        using var sender = new SleepSync(a, key, () => left.TrySetResult(), 0);
-        using var receiver = new SleepSync(b, key, () => { Interlocked.Increment(ref count); right.TrySetResult(); }, 0);
-        using var stranger = new SleepSync(a, new byte[32], () => { }, 0);
+        using var sender = new PowerSync(a, key, _ => left.TrySetResult(), 0);
+        using var receiver = new PowerSync(b, key, _ => { Interlocked.Increment(ref count); right.TrySetResult(); }, 0);
+        using var stranger = new PowerSync(a, new byte[32], _ => { }, 0);
         var packet = sender.Packet(100);
         Check(!receiver.Accept(packet[..49], 100) && !receiver.Accept(packet, 116) && !receiver.Accept(packet, 84) &&
             !receiver.Accept(stranger.Packet(100), 100) && !sender.Accept(packet, 100),
@@ -116,7 +116,19 @@ internal static class SelfTest
         receiver.Send(route with { Mac = b.Local }, sender.LocalPort);
         await left.Task.WaitAsync(TimeSpan.FromSeconds(2));
         Check(count == 1, "Bidirectional sleep requests over UDP deliver repeated copies only once");
-        foreach (var remote in new SleepPeer?[] { null, new(b.Local, "02-00-00-00-00-01") })
+        const PowerAction both = PowerAction.Sleep | PowerAction.Shutdown;
+        Check((a with { Actions = both }).Open(saved) == null, "Sleep-only credentials cannot authorize shutdown");
+        var shutdown = new TaskCompletionSource<PowerAction>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var powerA = new PowerSync(a with { Actions = both }, key, _ => { }, 0);
+        using var powerB = new PowerSync(b with { Actions = both }, key, action => shutdown.TrySetResult(action), 0);
+        var changed = powerA.Packet(200);
+        changed[2] = (byte)'D';
+        Check(!powerB.Accept(changed, 200) && !receiver.Accept(powerA.Packet(DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 1,
+            PowerAction.Shutdown), DateTimeOffset.UtcNow.ToUnixTimeSeconds()), "Shutdown requires a signed action and explicit permission");
+        powerA.Send(route, powerB.LocalPort, PowerAction.Shutdown);
+        Check(await shutdown.Task.WaitAsync(TimeSpan.FromSeconds(2)) == PowerAction.Shutdown,
+            "Signed shutdown request reaches the paired loopback listener without executing a shutdown");
+        foreach (var remote in new PowerPeer?[] { null, new(b.Local, "02-00-00-00-00-01"), b with { Actions = both } })
         {
             using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(6));
             var probe = new TcpListener(IPAddress.Loopback, 0);
@@ -128,8 +140,9 @@ internal static class SelfTest
             await ready.Task.WaitAsync(limit.Token);
             using var join = await Link.Pair(false, IPAddress.Loopback, _ => Task.FromResult(true), limit.Token, null, port, remote);
             using var paired = await host;
-            Check(join.SleepKey == null && paired.SleepKey == null, remote == null ?
-                "One-sided sleep opt-in cannot create a sleep key" : "An unrelated Ethernet peer cannot link sleep");
+            Check(join.PowerKey == null && paired.PowerKey == null, remote == null ?
+                "One-sided sleep opt-in cannot create a sleep key" : remote.Actions == both ?
+                "Power pairing requires matching shutdown permissions" : "An unrelated Ethernet peer cannot link sleep");
         }
     }
     static void Press(System.Windows.Controls.Button b)
@@ -414,15 +427,15 @@ internal static class SelfTest
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(18));
         string? a = null, b = null;
         var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var sleep = new SleepPeer("02-01-02-03-04-05", "02-06-07-08-09-10");
+        var sleep = new PowerPeer("02-01-02-03-04-05", "02-06-07-08-09-10");
         var t = Link.Pair(true, IPAddress.Loopback, s => { a = s; return Task.FromResult(true); }, timeout.Token, ready, port, sleep);
         await ready.Task.WaitAsync(timeout.Token);
         var u = Link.Pair(false, IPAddress.Loopback, s => { b = s; return Task.FromResult(true); }, timeout.Token, null, port,
-            new SleepPeer(sleep.Target, sleep.Local));
+            new PowerPeer(sleep.Target, sleep.Local));
         await Task.WhenAll(t, u);
         using var left = t.Result;
         using var right = u.Result;
-        Check(left.SleepKey is { Length: 32 } && left.SleepKey.SequenceEqual(right.SleepKey!),
+        Check(left.PowerKey is { Length: 32 } && left.PowerKey.SequenceEqual(right.PowerKey!),
             "Reciprocal sleep peers exchange the same key after both pairing approvals");
         Check(a != null && a == b && a.Split('\n')[0] != a.Split('\n')[1], "Mutual TLS with identical pairing display");
         Guid id = Guid.NewGuid();

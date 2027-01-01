@@ -50,7 +50,7 @@ internal sealed class Link : IDisposable
     int pending;
     public bool Alive => !stop.IsCancellationRequested;
     public string PeerAddress => ((IPEndPoint)socket.Client.RemoteEndPoint!).Address.ToString();
-    internal byte[]? SleepKey { get; private set; }
+    internal byte[]? PowerKey { get; private set; }
 
     // Each end authenticates the new, short-lived certificate in person before
     // exchanging application data. Never trust an IP address on its own.
@@ -72,7 +72,7 @@ internal sealed class Link : IDisposable
         .SelectMany(n => n.GetIPProperties().UnicastAddresses).Select(x => x.Address).Where(Local).Distinct().ToArray();
 
     public static async Task<Link> Pair(bool host, IPAddress ip, Func<string, Task<bool>> confirm, CancellationToken ct,
-        TaskCompletionSource? ready = null, int port = Port, SleepPeer? sleep = null)
+        TaskCompletionSource? ready = null, int port = Port, PowerPeer? power = null)
     {
         if (!Local(ip)) throw new ArgumentException("Use a private IPv4 address.");
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
@@ -121,15 +121,14 @@ internal sealed class Link : IDisposable
             string pair = host ? Print(cert) + "\n" + Print(peer) : Print(peer) + "\n" + Print(cert);
             timeout.CancelAfter(TimeSpan.FromMinutes(2));
             if (!await confirm(pair).WaitAsync(timeout.Token)) throw new OperationCanceledException("Pairing declined.");
-            await link.tls.WriteAsync((sleep == null ? "WR08"u8 : "WS10"u8).ToArray(), timeout.Token);
+            await link.tls.WriteAsync(PowerPeer.Hello(power?.Actions ?? PowerAction.None), timeout.Token);
             byte[] hello = new byte[4];
             await link.tls.ReadExactlyAsync(hello, timeout.Token);
-            bool remoteSleep = hello.AsSpan().SequenceEqual("WS10"u8);
-            if (!remoteSleep && !hello.AsSpan().SequenceEqual("WR08"u8)) throw new IOException("Update Window Relay on both PCs.");
-            if (sleep != null && remoteSleep)
+            var remoteActions = PowerPeer.ParseHello(hello);
+            if (power != null && remoteActions != PowerAction.None && remoteActions == power.Actions)
             {
                 timeout.CancelAfter(5000);
-                link.SleepKey = await sleep.Exchange(link.tls, host, timeout.Token);
+                link.PowerKey = await power.Exchange(link.tls, host, timeout.Token);
             }
             return link;
         }

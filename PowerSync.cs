@@ -7,10 +7,30 @@ using System.Text;
 
 namespace WindowRelay;
 
-// Only exchange sleep credentials over the verified window-pairing stream.
+[Flags]
+internal enum PowerAction { None = 0, Sleep = 1, Shutdown = 2 }
+
+// Only exchange power credentials over the verified window-pairing stream.
 // Each side checks that the other selected the reciprocal Ethernet addresses.
-internal sealed record SleepPeer(string Local, string Target)
+internal sealed record PowerPeer(string Local, string Target, PowerAction Actions = PowerAction.Sleep)
 {
+    internal static byte[] Hello(PowerAction actions) => actions switch
+    {
+        PowerAction.None => "WR08"u8.ToArray(),
+        PowerAction.Sleep => "WS10"u8.ToArray(),
+        PowerAction.Shutdown => "WD11"u8.ToArray(),
+        PowerAction.Sleep | PowerAction.Shutdown => "WB11"u8.ToArray(),
+        _ => throw new ArgumentOutOfRangeException(nameof(actions))
+    };
+
+    internal static PowerAction ParseHello(ReadOnlySpan<byte> bytes) => bytes switch
+    {
+    [(byte)'W', (byte)'R', (byte)'0', (byte)'8'] => PowerAction.None,
+    [(byte)'W', (byte)'S', (byte)'1', (byte)'0'] => PowerAction.Sleep,
+    [(byte)'W', (byte)'D', (byte)'1', (byte)'1'] => PowerAction.Shutdown,
+    [(byte)'W', (byte)'B', (byte)'1', (byte)'1'] => PowerAction.Sleep | PowerAction.Shutdown,
+        _ => throw new IOException("Update Window Relay on both PCs.")
+    };
     internal async Task<byte[]?> Exchange(Stream stream, bool host, CancellationToken token)
     {
         var hello = new byte[12];
@@ -35,7 +55,9 @@ internal sealed record SleepPeer(string Local, string Target)
         return key;
     }
 
-    byte[] Context => Encoding.ASCII.GetBytes($"WindowRelay.Sleep.v1/{Local}/{Target}");
+    // Existing sleep-only credentials cannot be upgraded by editing settings.
+    byte[] Context => Encoding.ASCII.GetBytes(Actions == PowerAction.Sleep ?
+        $"WindowRelay.Sleep.v1/{Local}/{Target}" : $"WindowRelay.Power.v2/{(int)Actions}/{Local}/{Target}");
 
     internal string Protect(byte[] key) => Convert.ToBase64String(
         ProtectedData.Protect(key, Context, DataProtectionScope.CurrentUser));
@@ -52,19 +74,19 @@ internal sealed record SleepPeer(string Local, string Target)
     }
 }
 
-internal sealed class SleepSync : IDisposable
+internal sealed class PowerSync : IDisposable
 {
     internal const int Port = 47939;
     readonly Socket socket;
     readonly byte[] key;
-    readonly SleepPeer peer;
-    readonly Action onRequest;
+    readonly PowerPeer peer;
+    readonly Action<PowerAction> onRequest;
     long newest;
     volatile bool disposed;
     internal int LocalPort => ((IPEndPoint)socket.LocalEndPoint!).Port;
     internal Exception? Error { get; private set; }
 
-    internal SleepSync(SleepPeer peer, byte[] key, Action onRequest, int port = Port)
+    internal PowerSync(PowerPeer peer, byte[] key, Action<PowerAction> onRequest, int port = Port)
     {
         this.peer = peer;
         this.key = key;
@@ -76,10 +98,12 @@ internal sealed class SleepSync : IDisposable
     }
 
     // The MAC is not a credential. The signed destination prevents reflection.
-    internal byte[] Packet(long seconds)
+    internal byte[] Packet(long seconds, PowerAction action = PowerAction.Sleep)
     {
+        if (action is not (PowerAction.Sleep or PowerAction.Shutdown) || !peer.Actions.HasFlag(action))
+            throw new InvalidOperationException("Power action was not paired.");
         var packet = new byte[50];
-        "WRS1"u8.CopyTo(packet);
+        (action == PowerAction.Sleep ? "WRS1"u8 : "WRD1"u8).CopyTo(packet);
         PhysicalAddress.Parse(peer.Target).GetAddressBytes().CopyTo(packet, 4);
         BinaryPrimitives.WriteInt64LittleEndian(packet.AsSpan(10), seconds);
         HMACSHA256.HashData(key, packet.AsSpan(0, 18), packet.AsSpan(18));
@@ -88,7 +112,9 @@ internal sealed class SleepSync : IDisposable
 
     internal bool Accept(ReadOnlySpan<byte> data, long now)
     {
-        if (data.Length != 50 || !data[..4].SequenceEqual("WRS1"u8) ||
+        if (data.Length != 50 ||
+            !(peer.Actions.HasFlag(PowerAction.Sleep) && data[..4].SequenceEqual("WRS1"u8) ||
+              peer.Actions.HasFlag(PowerAction.Shutdown) && data[..4].SequenceEqual("WRD1"u8)) ||
             !data[4..10].SequenceEqual(PhysicalAddress.Parse(peer.Local).GetAddressBytes())) return false;
         long stamp = BinaryPrimitives.ReadInt64LittleEndian(data[10..]);
         if (stamp <= newest || stamp < now - 15 || stamp > now + 15) return false;
@@ -99,12 +125,12 @@ internal sealed class SleepSync : IDisposable
         return true;
     }
 
-    internal void Send(WakeLan route, int port = Port)
+    internal void Send(WakeLan route, int port = Port, PowerAction action = PowerAction.Sleep)
     {
         if (disposed || route.Mac != peer.Local) return;
         using var sender = new UdpClient(new IPEndPoint(route.Local, 0)) { EnableBroadcast = true };
         var endpoint = new IPEndPoint(route.Broadcast, port);
-        var packet = Packet(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        var packet = Packet(DateTimeOffset.UtcNow.ToUnixTimeSeconds(), action);
         // Suspend leaves very little time. No handshake, retries or waits for a reply.
         for (int i = 0; i < 3; i++) sender.Send(packet, packet.Length, endpoint);
     }
@@ -120,7 +146,7 @@ internal sealed class SleepSync : IDisposable
                 var received = await socket.ReceiveFromAsync(buffer.AsMemory(), SocketFlags.None, any);
                 if (!disposed && Link.Local(((IPEndPoint)received.RemoteEndPoint).Address) &&
                     Accept(buffer.AsSpan(0, received.ReceivedBytes), DateTimeOffset.UtcNow.ToUnixTimeSeconds()))
-                    onRequest();
+                    onRequest(buffer[2] == 'D' ? PowerAction.Shutdown : PowerAction.Sleep);
             }
             catch (SocketException e) when (e.SocketErrorCode == SocketError.MessageSize) { }
             catch (Exception e) when (e is SocketException or InvalidOperationException)

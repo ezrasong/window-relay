@@ -374,7 +374,7 @@ internal sealed partial class Dashboard : Form
                 else relay.OfferAll(true);
             }
             UpdateState();
-            LinkSleep(peer, link.SleepKey);
+            LinkSleep(peer, link.PowerKey);
             await relay.Listen(cancelSession.Token);
         }
         catch (Exception ex)

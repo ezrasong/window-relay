@@ -6,7 +6,7 @@ namespace WindowRelay;
 
 internal sealed partial class Dashboard
 {
-    SleepSync? sleep;
+    PowerSync? sleep;
     bool sleepPaused, suspending, following;
     int sleepGeneration;
     long lastResume;
@@ -31,11 +31,11 @@ internal sealed partial class Dashboard
                 Environment.TickCount64 - lastResume);
     }
 
-    SleepPeer? SelectedPeer()
+    PowerPeer? SelectedPeer()
     {
         if (wake is not { SyncSleep: true } settings) return null;
         var adapter = WakeAdapters().FirstOrDefault(r => r.Id == settings.Adapter);
-        return adapter == null ? null : new SleepPeer(adapter.Mac, settings.Target);
+        return adapter == null ? null : new PowerPeer(adapter.Mac, settings.Target);
     }
 
     void RefreshSleep()
@@ -46,18 +46,18 @@ internal sealed partial class Dashboard
         if (preview || wake is not { SyncSleep: true, PairKey: not null, LocalMac: not null } settings) return;
         string local = WakeLan.Normalize(settings.LocalMac);
         if (local == "") return;
-        var peer = new SleepPeer(local, settings.Target);
+        var peer = new PowerPeer(local, settings.Target);
         if (peer.Open(settings.PairKey) is not { } key) return;
         try
         {
-            SleepSync? active = null;
-            active = new SleepSync(peer, key, () =>
+            PowerSync? active = null;
+            active = new PowerSync(peer, key, action =>
             {
                 long received = Environment.TickCount64;
                 if (IsHandleCreated && !exiting)
                     BeginInvoke((Action)(() =>
                     {
-                        if (active == sleep && Environment.TickCount64 - received < 3000) FollowSleep();
+                        if (active == sleep && action == PowerAction.Sleep && Environment.TickCount64 - received < 3000) FollowSleep();
                     }));
             });
             sleep = active;
@@ -68,7 +68,7 @@ internal sealed partial class Dashboard
         }
     }
 
-    void LinkSleep(SleepPeer? peer, byte[]? shared)
+    void LinkSleep(PowerPeer? peer, byte[]? shared)
     {
         if (peer == null || wake == null || shared == null) return;
         try
