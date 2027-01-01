@@ -23,6 +23,7 @@ internal static class SelfTest
             start.Stop();
             try
             {
+                TestWakeLan();
                 await Tests();
                 if (fixtures) await AppTests.Run(report, Path.GetDirectoryName(Path.GetFullPath(resultPath))!);
                 using var form = new Dashboard(true) { StartPosition = FormStartPosition.Manual, Location = new Point(-20000, -20000), ShowInTaskbar = false };
@@ -38,6 +39,32 @@ internal static class SelfTest
         start.Start();
         Application.Run(context);
         return exit;
+    }
+    static void TestWakeLan()
+    {
+        const string mac = "02-1A-2B-3C-4D-5E";
+        Check(WakeLan.Normalize("02:1a:2b:3c:4d:5e") == mac && WakeLan.Normalize(" 021a2b3c4d5e ") == mac,
+            "Wake accepts Windows, colon and plain MAC formats");
+        Check(new[] { "", "00-00-00-00-00-00", "ff:ff:ff:ff:ff:ff", "011A2B3C4D5E", "02:1A-2B:3C:4D:5E",
+            "021A2B3C4D5", "021A2B3C4D5G" }.All(s => WakeLan.Normalize(s) == ""), "Wake rejects malformed and non-unicast addresses");
+        Check(Convert.ToHexString(WakeLan.Packet(mac)) == "FFFFFFFFFFFF" + string.Concat(Enumerable.Repeat("021A2B3C4D5E", 16)),
+            "Wake magic packet has a six-byte sync prefix and 16 target copies");
+        static string? Broadcast(string ip, int prefix) => WakeLan.SubnetBroadcast(IPAddress.Parse(ip), prefix)?.ToString();
+        Check(Broadcast("192.168.1.24", 24) == "192.168.1.255" && Broadcast("10.1.2.42", 23) == "10.1.3.255" &&
+            Broadcast("172.16.3.66", 26) == "172.16.3.127", "Wake uses the Ethernet subnet mask");
+        Check(Broadcast("192.168.0.1", 12) == null && Broadcast("10.1.1.1", 31) == null &&
+            Broadcast("127.0.0.1", 8) == null && Broadcast("203.0.113.1", 24) == null && Broadcast("::1", 64) == null,
+            "Wake stays within private broadcast-capable IPv4 networks");
+        using var receiver = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+        receiver.Client.ReceiveTimeout = 1500;
+        var route = new WakeLan("fixture", "Test", "02-AA-BB-CC-DD-EE", IPAddress.Loopback, IPAddress.Loopback);
+        int port = ((IPEndPoint)receiver.Client.LocalEndPoint!).Port;
+        try { route.Send(route.Mac, port); throw new Exception("Wake targeted this PC."); }
+        catch (ArgumentException) { Check(true, "Wake rejects this adapter’s own MAC address"); }
+        route.Send(mac, port);
+        var sender = new IPEndPoint(IPAddress.Any, 0);
+        Check(receiver.Receive(ref sender).SequenceEqual(WakeLan.Packet(mac)) && sender.Address.Equals(route.Local),
+            "Wake sends one complete datagram from the selected adapter on loopback");
     }
     static void Press(System.Windows.Controls.Button b)
     {
