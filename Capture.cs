@@ -83,6 +83,7 @@ internal sealed class Capture : IDisposable
     public bool IncludesPopups { get; }
     internal string? FallbackReason { get; private set; }
     Task? pump;
+    Direct3D11CaptureFrame? prefetched;
     internal void Acknowledge()
     {
         if (credits != null && credits.CurrentCount < 2) credits.Release();
@@ -168,8 +169,11 @@ internal sealed class Capture : IDisposable
         {
             while (!stop.IsCancellationRequested)
             {
-                await arrived.WaitAsync(stop.Token);
-                Interlocked.Exchange(ref pending, 0);
+                if (prefetched == null)
+                {
+                    await arrived.WaitAsync(stop.Token);
+                    Interlocked.Exchange(ref pending, 0);
+                }
                 if (credits != null) await credits.WaitAsync(stop.Token);
                 var delay = next - Stopwatch.GetTimestamp();
                 if (delay > 0) timer.Wait(delay);
@@ -180,13 +184,15 @@ internal sealed class Capture : IDisposable
         catch (Exception e) { if (Volatile.Read(ref disposed) == 0) end("Capture stopped. " + e.Message); }
         finally
         {
+            prefetched?.Dispose();
             ResetEncoder();
         }
     }
 
     async Task SendLatest()
     {
-        using var first = pool.TryGetNextFrame();
+        using var first = prefetched ?? pool.TryGetNextFrame();
+        prefetched = null;
         if (first == null) { Acknowledge(); return; }
         using var second = pool.TryGetNextFrame();
         var frame = second ?? first;
@@ -239,11 +245,14 @@ internal sealed class Capture : IDisposable
     // hardware motion path. Wait longer than a typical caret blink.
     async Task Refine(Direct3D11CaptureFrame frame, SoftwareBitmap? existing = null)
     {
-        if (detail == null || !Video.Fits(size.Width, size.Height) || Volatile.Read(ref pending) != 0) return;
-        if (await arrived.WaitAsync(650, stop.Token))
+        if (detail == null || !Video.Fits(size.Width, size.Height)) return;
+        while (await arrived.WaitAsync(650, stop.Token))
         {
-            arrived.Release(); // leave the notification for Pump
-            return;
+            Interlocked.Exchange(ref pending, 0);
+            // A delayed notification can refer to the second frame we already
+            // drained. Keep the current frame until a real successor arrives.
+            prefetched = pool.TryGetNextFrame();
+            if (prefetched != null) return;
         }
         using var idle = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
         lock (gate) refining = idle;

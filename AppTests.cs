@@ -320,9 +320,12 @@ internal static class AppTests
                         throw new Exception("Alt+Tab viewer activation failed. Focus=" + slot.ContainsFocus + " visible=" + slot.Visible + " state=" + slot.WindowState);
                 }
                 await OpenEntry();
+                for (int i = 0; i < 100 && !slot.ShowingStill; i++) await Task.Delay(40);
+                if (!slot.ShowingStill) throw new Exception("No lossless update on the idle Alt+Tab entry.");
+                log.Add("PASS  Idle Alt+Tab entry receives lossless pixels over TLS");
                 slot.WindowState = FormWindowState.Minimized;
                 for (int i = 0; i < 40 && host.Sharing; i++) await Task.Delay(25);
-                if (host.Sharing || join.Viewing || slot.Hardware || Windows.Bounds(key.Handle).Location != original.Location)
+                if (host.Sharing || join.Viewing || slot.Hardware || slot.ShowingStill || Windows.Bounds(key.Handle).Location != original.Location)
                     throw new Exception("Alt+Tab did not release the stream.");
                 log.Add("PASS  Alt+Tab activation starts capture and minimizing releases it");
                 await OpenEntry();

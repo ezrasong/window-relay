@@ -40,6 +40,8 @@ internal sealed partial class Relay
     }
     readonly System.Windows.Forms.Timer watch = new() { Interval = 25 };
     Viewer? viewer;
+    StillFrame? refining;
+    Size sourcePixels;
     WindowKey? source;
     Capture? capture;
     Guid tx, rx;
@@ -145,9 +147,19 @@ internal sealed partial class Relay
                         BeginCapture(source, tx, 0);
                         break;
                     case Kind.Layout when p.Id == rx && viewer != null:
-                        viewer.SetLayout(WindowLayout.Read(p.Data));
+                        var layout = WindowLayout.Read(p.Data);
+                        refining = null;
+                        sourcePixels = layout.Pixels;
+                        viewer.SetLayout(layout);
+                        break;
+                    case Kind.DetailAck when p.Id == tx && capture != null:
+                        capture.DetailAccepted();
+                        break;
+                    case Kind.Detail when p.Id == rx && viewer != null:
+                        await ReceiveDetail(p, viewer);
                         break;
                     case Kind.Frame when p.Id == rx && viewer != null:
+                        refining = null;
                         if (jpegOnly && p.Data[0] == 1) break;
                         bool presented;
                         try { presented = viewer.Display(p.Data); }
@@ -205,10 +217,35 @@ internal sealed partial class Relay
 
     async Task AcceptWindow()
     {
+        refining = null;
+        sourcePixels = Size.Empty;
         firstFrame = false;
         status("Alt+drag to move. F10 shows window controls. Alt+F4 returns the window.");
         jpegOnly = !Video.Installed;
         await link.Send(Kind.Ready, rx, [(byte)(jpegOnly ? 0 : frameRate)]);
+    }
+
+    async Task ReceiveDetail(Packet packet, Viewer target)
+    {
+        if (!firstFrame || target.ShowingStill || !Video.Fits(sourcePixels.Width, sourcePixels.Height))
+        {
+            await link.Send(Kind.DetailAck, packet.Id);
+            return;
+        }
+        if (refining == null && receiveOnly && fullscreen()) { ReturnViewer(); return; }
+        var update = refining ??= new StillFrame(sourcePixels);
+        // Keep input and focus changes responsive while decoding. Old updates
+        // cannot paint a viewer returned or reused during the await.
+        var pixels = await Task.Run(() => update.Append(packet.Data));
+        if (refining != update || viewer != target || rx != packet.Id || disposed) return;
+        if (pixels != null)
+        {
+            refining = null;
+            if (receiveOnly && fullscreen()) { ReturnViewer(); return; }
+            try { target.PresentStill(sourcePixels, pixels); }
+            catch (EntryPointNotFoundException) { } // Older local video DLL.
+        }
+        await link.Send(Kind.DetailAck, packet.Id);
     }
 
     // A gesture ends inside a narrow band BEFORE the MWB boundary. No global input interception.
@@ -299,7 +336,8 @@ internal sealed partial class Relay
                 error => { if (ui.IsHandleCreated && !ui.IsDisposed) ui.BeginInvoke((Action)(() => { if (tx == id) Recall(error); })); },
                 rate, flowControl: true,
                 popups: browserPopups && BrowserKeys.Supports(key.App) && Windows.BrowserFrame(key.Handle),
-                layout: pixels => link.Send(Kind.Layout, id, new WindowLayout(pixels, WindowLayout.DpiOf(key.Handle)).Pack()));
+                layout: pixels => link.Send(Kind.Layout, id, new WindowLayout(pixels, WindowLayout.DpiOf(key.Handle)).Pack()),
+                detail: block => link.Send(Kind.Detail, id, block));
         }
         catch (Exception ex) { Recall("Cannot start capture. " + ex.Message); }
     }
@@ -328,6 +366,8 @@ internal sealed partial class Relay
     {
         if (viewer == null && selected == null) return;
         var v = viewer; viewer = null;
+        refining = null;
+        sourcePixels = Size.Empty;
         var id = pending != Guid.Empty ? pending : rx;
         rx = Guid.Empty;
         firstFrame = false;
