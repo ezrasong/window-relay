@@ -31,7 +31,7 @@ internal sealed class Dashboard : Form
         Text = "Window Relay";
         StartPosition = FormStartPosition.CenterScreen;
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? SystemIcons.Application;
-        ClientSize = new Size(528, 552);
+        ClientSize = new Size(528, 608);
         MinimumSize = new Size(440, 424);
         var host = new ElementHost { Dock = DockStyle.Fill, Child = View };
         Controls.Add(host);
@@ -201,10 +201,8 @@ internal sealed class Dashboard : Form
 
     [DllImport("user32.dll")] static extern bool EnumWindows(Func<nint, nint, bool> callback, nint data);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(nint w, System.Text.StringBuilder buf, int count);
-    void Scan()
+    static List<WindowRow> Available(string[] blocked, bool titles)
     {
-        if (View.Only || relay == null || relay.Paused) return;
-        var blocked = Blocked();
         var rows = new List<WindowRow>();
         EnumWindows((w, _) =>
         {
@@ -212,12 +210,17 @@ internal sealed class Dashboard : Form
             if (Windows.Identify(w, blocked) is { } key)
             {
                 var s = new System.Text.StringBuilder(256);
-                GetWindowText(w, s, s.Capacity);
+                if (titles) GetWindowText(w, s, s.Capacity);
                 rows.Add(new(key, s.Length == 0 ? "Untitled" : s.ToString()));
             }
             return true;
         }, 0);
-        View.UpdateChoices(rows);
+        return rows;
+    }
+    void Scan()
+    {
+        if (View.Only || relay == null || relay.Paused) return;
+        View.UpdateChoices(Available(Blocked(), true));
         View.Feedback("");
     }
     void SendSelected()
@@ -295,8 +298,14 @@ internal sealed class Dashboard : Form
             if (cancelSession.IsCancellationRequested || exiting) return;
             View.RemoteIp = link.PeerAddress;
             using var scheduling = View.Only && !preview ? new ReceiverScheduling(View.PinCpu.IsChecked == true) : null;
-            relay = new Relay(this, link, View.Side, Blocked(), View.AllowInput, View.Park.IsChecked == true, UpdateState, View.Only,
-                frameRate: View.FrameRate);
+            var blocked = Blocked();
+            relay = new Relay(this, link, View.Side, blocked, View.AllowInput, View.Park.IsChecked == true, UpdateState, View.Only,
+                frameRate: View.FrameRate, enumerate: () => Available(blocked, false).Select(row => row.Key));
+            if (View.Switcher.IsChecked == true)
+            {
+                if (View.Only) relay.ShowRemoteWindows(true);
+                else relay.OfferAll(true);
+            }
             UpdateState();
             await relay.Listen(cancelSession.Token);
         }
@@ -318,7 +327,7 @@ internal sealed class Dashboard : Form
             relay?.Close(); relay = null; session = null; confirmation = null;
             if (!exiting)
             {
-                View.Input.IsChecked = false;
+                View.Input.IsChecked = View.Switcher.IsChecked = false;
                 View.UpdateChoices([]);
                 View.Codes("\n");
                 View.Present(ScreenStep.Connect);

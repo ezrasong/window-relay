@@ -71,6 +71,7 @@ internal static class SelfTest
         a.Receive.IsChecked = true;
         b.Join.IsChecked = true;
         b.Receive.IsChecked = true;
+        a.Switcher.IsChecked = b.Switcher.IsChecked = true;
         b.Peer.Text = "127.0.0.1";
         Press(b.Primary);
         Check(b.Step == ScreenStep.Connect && b.AddressError.IsVisible && b.AddressError.Text.Contains("IPv4"), "Inline feedback for invalid address");
@@ -108,7 +109,7 @@ internal static class SelfTest
         Press(b.Primary);
         await Task.WhenAll(hosting, joining).WaitAsync(timeout.Token);
         Check(a.Step == ScreenStep.Connect && b.Step == ScreenStep.Connect && a.HostCode.Text == "" &&
-              !a.AllowInput && !b.AllowInput, "Disconnect clears the session and returns both dashboards");
+              !a.AllowInput && !b.AllowInput && a.Switcher.IsChecked == false && b.Switcher.IsChecked == false, "Disconnect clears the session and returns both dashboards");
     }
 
     static void TestPanel(Dashboard form, string resultPath)
@@ -125,8 +126,11 @@ internal static class SelfTest
         panel.Render(prefix + ".png", 1);
         panel.Join.IsChecked = true;
         Check(panel.Primary.Content.ToString() == "Join session" && panel.Remote.Visibility == System.Windows.Visibility.Visible && panel.Local.Visibility == System.Windows.Visibility.Collapsed, "Join tab and action");
+        Check(panel.Switcher.IsChecked == false, "Cross-PC Alt+Tab defaults to off");
+        panel.Switcher.IsChecked = true;
         panel.Input.IsChecked = true;
         panel.Receive.IsChecked = true;
+        Check(panel.Switcher.IsChecked == false, "Changing sharing direction resets Alt+Tab permission");
         Check(!panel.AllowInput && !panel.Input.IsEnabled, "Receive only clears remote control");
         panel.Theme(false);
         panel.Render(prefix + "-join.png", 1.25);

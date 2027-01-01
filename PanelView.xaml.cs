@@ -144,6 +144,9 @@ public partial class PanelView : Ui.UserControl
     static void Show(W.UIElement e, bool show) => e.Visibility = show ? W.Visibility.Visible : W.Visibility.Collapsed;
     void Permissions()
     {
+        Switcher.IsChecked = false;
+        SwitchHint.Text = Only ? "Show the other PC?s available apps in Alt+Tab." :
+            "Let the other PC list and open any eligible window, including new ones.";
         if (Only) Input.IsChecked = false;
         Input.IsEnabled = !Only;
         InputHint.Text = Only ? "Unavailable in receive-only mode." : "Let the other PC click and type in your shared window.";
@@ -273,6 +276,9 @@ public partial class PanelView : Ui.UserControl
                 Hint.Text = "Compare both rows on the two screens. If any group differs, decline the connection.";
                 Permission.Text = Only ? "This PC will only receive windows." : AllowInput ?
                     "The other PC can click and type in the shared window, including terminals." : "The other PC can view your shared window. Remote control is off.";
+                if (Switcher.IsChecked == true)
+                    Permission.Text += Only ? " Remote windows will appear in Alt+Tab." :
+                        " The other PC can open any eligible window through Alt+Tab.";
                 Primary.Content = "Codes match";
                 Secondary.Focus();
                 break;
@@ -287,8 +293,10 @@ public partial class PanelView : Ui.UserControl
                 Heading.Text = step == ScreenStep.Receive ? "Ready to receive" : sending ? "Sharing a window" : "Viewing a window";
                 Hint.Text = step == ScreenStep.Receive ? "Sharing stops when a fullscreen app takes focus." : sending ?
                     "The app keeps running on this PC." : "The app keeps running on the other PC.";
-                LiveName.Text = step == ScreenStep.Receive ? "On the other PC" : app ?? "Remote window";
-                LiveDetail.Text = step == ScreenStep.Receive ? "Select an available window, then choose Share window." :
+                bool switching = step == ScreenStep.Receive && Switcher.IsChecked == true;
+                LiveName.Text = switching ? "Alt+Tab across PCs" : step == ScreenStep.Receive ? "On the other PC" : app ?? "Remote window";
+                LiveDetail.Text = switching ? "Choose a Remote window in Alt+Tab. Both PCs need this option enabled." :
+                    step == ScreenStep.Receive ? "Select an available window, then choose Share window." :
                     sending ? (starting ? "Waiting for the first frame…" : AllowInput ? "The other PC can click and type in this window." : "The other PC can view this window.") :
                     "Close the viewer to return the window to the other PC.";
                 Primary.Content = step == ScreenStep.Receive ? "Disconnect" : "Return window"; break;
@@ -296,7 +304,7 @@ public partial class PanelView : Ui.UserControl
         if (IsLoaded && step == ScreenStep.Options) Back.Focus();
     }
 
-    internal void Render(string file, double scale, int width = 528, int height = 552)
+    internal void Render(string file, double scale, int width = 528, int height = 608)
     {
         Measure(new W.Size(width, height)); Arrange(new W.Rect(0, 0, width, height)); UpdateLayout();
         var target = new RenderTargetBitmap((int)Math.Ceiling(width * scale), (int)Math.Ceiling(height * scale), 96 * scale, 96 * scale, Media.PixelFormats.Pbgra32);

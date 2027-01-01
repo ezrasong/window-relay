@@ -75,6 +75,13 @@
                                 </StackPanel>
                             </CheckBox>
                             <Border Style="{StaticResource Separator}" Margin="44,0,14,0"/>
+                            <CheckBox x:Name="Switcher" Tag="&#xE8A7;" AutomationProperties.Name="Use Alt+Tab across PCs">
+                                <StackPanel>
+                                    <TextBlock Text="Use Alt+Tab across PCs"/>
+                                    <TextBlock x:Name="SwitchHint" Style="{StaticResource Note}" Margin="0,2,0,0"/>
+                                </StackPanel>
+                            </CheckBox>
+                            <Border Style="{StaticResource Separator}" Margin="44,0,14,0"/>
                             <CheckBox x:Name="Input" Tag="&#xE765;" AutomationProperties.Name="Allow remote control" AutomationProperties.HelpText="Allow clicks and typing in the window you share for this session.">
                                 <StackPanel>
                                     <TextBlock Text="Allow remote control"/>
