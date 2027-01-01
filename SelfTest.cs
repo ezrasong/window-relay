@@ -210,6 +210,7 @@ internal static class SelfTest
     }
     static async Task Tests()
     {
+        TestStill();
         using (var process = System.Diagnostics.Process.GetCurrentProcess())
         {
             var mask = process.ProcessorAffinity;
@@ -438,6 +439,31 @@ internal static class SelfTest
         try { await right.Read(); throw new Exception("Unexpected data"); }
         catch (IOException) { Check(true, "Disconnect detection"); }
     }
+    static void TestStill()
+    {
+        var size = new Size(3440, 1440);
+        var rgb = new byte[size.Width * size.Height * 4];
+        new Random(37).NextBytes(rgb.AsSpan(0, 200000));
+        rgb[^1] = 255;
+        var still = new StillFrame(size);
+        byte[]? complete = null;
+        int total = 0;
+        foreach (var packet in StillFrame.Packets(rgb))
+        {
+            if (complete != null || packet.Length > StillFrame.MaxPacket) throw new Exception("Partial frame exposed.");
+            total += packet.Length;
+            complete = still.Append(packet);
+        }
+        Check(total < rgb.Length && complete != null && rgb.AsSpan().SequenceEqual(complete),
+            "Ultrawide BGRA round trip with compressed, raw and partial final blocks");
+        foreach (var invalid in new byte[][] { [0], [1, 0, 0, 0, 1], [0, 0, 0, 0, 0], new byte[StillFrame.MaxPacket + 1] })
+        {
+            try { new StillFrame(new Size(64, 64)).Append(invalid); throw new Exception("Accepted invalid detail block."); }
+            catch (InvalidDataException) { }
+        }
+        Check(true, "Lossless updates reject invalid offsets, truncated data and excessive sizes");
+    }
+
     static async Task TestVideo(SampleWindow sample)
     {
         using var viewer = new Viewer("Video test", false, _ => { });
