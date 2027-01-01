@@ -128,7 +128,7 @@ internal static class AppTests
         probe.Start();
         int port = ((IPEndPoint)probe.LocalEndpoint).Port;
         probe.Stop();
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(24));
         var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var hosting = Link.Pair(true, IPAddress.Loopback, _ => Task.FromResult(true), timeout.Token, ready, port);
         await ready.Task.WaitAsync(timeout.Token);
@@ -138,7 +138,7 @@ internal static class AppTests
         using var b = joining.Result;
         using var ui = new Control();
         ui.CreateControl();
-        var host = new Relay(ui, a, Edge.Right, [], false, true, s => log.Add("Host: " + s));
+        var host = new Relay(ui, a, Edge.Right, [], false, true, s => log.Add("Host: " + s), enumerate: () => [key]);
         bool fullscreen = false;
         string[] blocked = key.App == "charmap" ? ["CHARMAP.EXE"] : [];
         var join = new Relay(ui, b, Edge.Left, blocked, false, true, s => log.Add("Peer: " + s), receiveOnly: true, fullscreen: () => fullscreen);
@@ -159,7 +159,58 @@ internal static class AppTests
                 if (host.Sharing || join.Viewing || Windows.Bounds(key.Handle).Location != original.Location)
                     throw new Exception("Receiver accepted a blocked app.");
                 log.Add("PASS  Receiver rejected a blocked Character Map offer");
+                host.ToggleWindow(key);
+                join.ShowRemoteWindows(true);
+                await Task.Delay(200);
+                if (join.Shortcuts.Any()) throw new Exception("Blocked shortcut appeared.");
                 blocked[0] = "other.exe";
+                var before = Windows.GetForegroundWindow();
+                host.OfferAll(true);
+                for (int i = 0; i < 40 && !join.Shortcuts.Any(); i++) await Task.Delay(25);
+                var slot = join.Shortcuts.Single();
+                if (!Windows.IsIconic(slot.Handle) || !Windows.IsWindowVisible(slot.Handle) ||
+                    before != Windows.GetForegroundWindow() || host.Sharing)
+                    throw new Exception("Shortcut activated or streamed before selection.");
+                log.Add("PASS  Alt+Tab entries respect both blocklists and start minimized without taking focus");
+                async Task OpenEntry()
+                {
+                    slot.WindowState = FormWindowState.Normal;
+                    slot.Activate();
+                    slot.Focus();
+                    for (int i = 0; i < 60 && (!host.Sharing || host.AwaitingFrame); i++) await Task.Delay(40);
+                    if (!join.Viewing || !host.Sharing || host.AwaitingFrame || !slot.ContainsFocus)
+                        throw new Exception("Alt+Tab viewer activation failed. Focus=" + slot.ContainsFocus + " visible=" + slot.Visible + " state=" + slot.WindowState);
+                }
+                await OpenEntry();
+                slot.WindowState = FormWindowState.Minimized;
+                for (int i = 0; i < 40 && host.Sharing; i++) await Task.Delay(25);
+                if (host.Sharing || join.Viewing || slot.Hardware || Windows.Bounds(key.Handle).Location != original.Location)
+                    throw new Exception("Alt+Tab did not release the stream.");
+                log.Add("PASS  Alt+Tab activation starts capture and minimizing releases it");
+                await OpenEntry();
+                using (var local = new Form { ShowInTaskbar = false, Text = "Local test app" })
+                {
+                    local.Show();
+                    local.Activate();
+                    local.Focus();
+                    for (int i = 0; i < 40 && host.Sharing; i++) await Task.Delay(25);
+                    if (host.Sharing || join.Viewing || !Windows.IsIconic(slot.Handle))
+                        throw new Exception("Switching to a local window kept the stream active.");
+                    log.Add("PASS  Alt+Tab back to a local window stops capture");
+                }
+                await OpenEntry();
+                fullscreen = true;
+                for (int i = 0; i < 70 && host.Sharing; i++) await Task.Delay(25);
+                if (host.Sharing || join.Viewing || !Windows.IsIconic(slot.Handle) || slot.Hardware)
+                    throw new Exception("Alt+Tab kept playing in fullscreen.");
+                fullscreen = false;
+                log.Add("PASS  Reopening the same entry works and fullscreen returns the window");
+                join.Pause(true);
+                if (!slot.IsDisposed || join.Shortcuts.Any()) throw new Exception("Pause left Alt+Tab entries.");
+                host.OfferAll(false);
+                join.ShowRemoteWindows(false);
+                join.Pause(false);
+                log.Add("PASS  Pause removes remote Alt+Tab entries");
             }
             if (key.App == "chrome")
             {

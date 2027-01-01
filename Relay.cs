@@ -1,6 +1,6 @@
 namespace WindowRelay;
 
-internal sealed class Relay
+internal sealed partial class Relay
 {
     readonly Control ui;
     readonly Action<string> status;
@@ -18,6 +18,7 @@ internal sealed class Relay
     public bool Paused { get; private set; }
     public void Pause(bool value)
     {
+        if (disposed) return;
         Paused = value;
         if (value)
         {
@@ -26,6 +27,7 @@ internal sealed class Relay
             Recall();
             ReturnViewer();
         }
+        ResetSwitching();
         watch.Interval = value || receiveOnly ? 1000 : 25;
         status("");
     }
@@ -50,8 +52,9 @@ internal sealed class Relay
     public string? ViewedApp => viewer?.AppName;
     public string? SharedApp => source == null ? null : Windows.AppName(source.App);
     public bool AwaitingFrame => started != 0;
-    public Relay(Control ui, Link link, Edge edge, string[] denied, bool control, bool park, Action<string> status, bool receiveOnly = false, Func<bool>? fullscreen = null, int frameRate = 60)
+    public Relay(Control ui, Link link, Edge edge, string[] denied, bool control, bool park, Action<string> status, bool receiveOnly = false, Func<bool>? fullscreen = null, int frameRate = 60, Func<IEnumerable<WindowKey>>? enumerate = null)
     {
+        this.enumerate = enumerate;
         this.ui = ui; this.link = link; this.edge = edge; this.denied = denied;
         this.control = control; this.park = park; this.status = status;
         this.receiveOnly = receiveOnly;
@@ -70,12 +73,37 @@ internal sealed class Relay
             while (link.Alive)
             {
                 var p = await link.Read();
+                if (disposed) break;
                 switch (p.Type)
                 {
+                    case Kind.Subscribe when !receiveOnly:
+                        subscribed = p.Data[0] == 1;
+                        lastCatalog = [];
+                        PublishWindows();
+                        break;
+                    case Kind.Catalog when receiveOnly && showRemote && !Paused:
+                        ApplyWindows(WindowEntry.Decode(p.Data));
+                        break;
+                    case Kind.Pick:
+                        HandlePick(p.Id, new Guid(p.Data));
+                        break;
+                    case Kind.Selected:
+                        if (selected == null || p.Id != pending || !slots.TryGetValue(selection, out var slot) ||
+                            slot.Offer != Offer.Read(p.Data) || Paused || !selected.ContainsFocus || fullscreen())
+                        {
+                            if (p.Id == pending) CancelSelection();
+                            await link.Send(Kind.End, p.Id);
+                            break;
+                        }
+                        viewer = selected;
+                        pending = Guid.Empty;
+                        rx = p.Id;
+                        await AcceptWindow();
+                        break;
                     case Kind.Start:
                         if (p.Id == Guid.Empty) throw new InvalidDataException();
                         var offer = Offer.Read(p.Data);
-                        if (Paused || viewer != null || source != null || (receiveOnly && fullscreen()))
+                        if (Paused || selected != null || viewer != null || source != null || (receiveOnly && fullscreen()))
                         { await link.Send(Kind.End, p.Id); break; }
                         if (!Windows.Allowed(offer.App, denied))
                         {
@@ -92,9 +120,7 @@ internal sealed class Relay
                             if (viewer?.WindowState == FormWindowState.Minimized)
                                 ui.BeginInvoke(() => { if (viewer?.WindowState == FormWindowState.Minimized) ReturnViewer(); });
                         };
-                        status("Incoming window. Close it to return.");
-                        jpegOnly = !Video.Installed;
-                        await link.Send(Kind.Ready, rx, [(byte)(jpegOnly ? 0 : frameRate)]);
+                        await AcceptWindow();
                         break;
                     case Kind.Ready when p.Id == tx && source != null && capture == null:
                         BeginCapture(source, tx, Math.Min(frameRate, (int)p.Data[0]));
@@ -115,9 +141,10 @@ internal sealed class Relay
                             break;
                         }
                         if (!presented) { await link.Send(Kind.Consumed, rx); break; }
-                        if (!viewer.Visible)
+                        if (!firstFrame)
                         {
-                            viewer.Show();
+                            firstFrame = true;
+                            if (selected == null) viewer.Show();
                             await link.Send(Kind.Shown, rx);
                         }
                         else await link.Send(Kind.Consumed, rx);
@@ -130,7 +157,7 @@ internal sealed class Relay
                         capture.Acknowledge();
                         started = 0;
                         if (!Windows.Eligible(source)) { Recall("Stopped by window rules."); break; }
-                        if (park && !Windows.IsZoomed(source.Handle))
+                        if (park && serving == Guid.Empty && !Windows.IsZoomed(source.Handle))
                         {
                             var desktop = SystemInformation.VirtualScreen;
                             parked = Windows.Move(source.Handle, new Point(desktop.Right - 2, original.Top));
@@ -139,6 +166,7 @@ internal sealed class Relay
                         status("Sharing " + source.App + ". Use Return window to bring it back.");
                         break;
                     case Kind.End:
+                        if (selected != null && p.Id == pending && pending != Guid.Empty) CancelSelection();
                         if (p.Id == tx && source != null) Recall(started == 0 ? "Window returned." : "The other PC didn’t accept this window.", false);
                         if (p.Id == rx && viewer != null) ReturnViewer(false);
                         break;
@@ -151,6 +179,14 @@ internal sealed class Relay
         finally { Close(); }
     }
 
+    async Task AcceptWindow()
+    {
+        firstFrame = false;
+        status("Incoming window. Close it to return.");
+        jpegOnly = !Video.Installed;
+        await link.Send(Kind.Ready, rx, [(byte)(jpegOnly ? 0 : frameRate)]);
+    }
+
     // A gesture ends inside a narrow band BEFORE the MWB boundary. No global input interception.
     void Tick(object? sender, EventArgs args)
     {
@@ -159,9 +195,11 @@ internal sealed class Relay
         if (Paused) return;
         if (receiveOnly)
         {
-            if (viewer != null && fullscreen()) ReturnViewer();
+            if ((viewer != null || selected != null) && fullscreen()) ReturnViewer();
+            else if (selected != null && !firstFrame && now - requested > 7000) ReturnViewer();
             return;
         }
+        if (subscribed && catalog.Enabled && now - refreshed >= 2500) PublishWindows();
         if (source != null)
         {
             if (!Windows.Eligible(source)) Recall("No longer an eligible window.");
@@ -210,12 +248,17 @@ internal sealed class Relay
         if (Paused || receiveOnly || source != null || viewer != null || !link.Alive) return;
         var key = Windows.Identify(w, denied);
         if (key == null) { status("That window can’t be shared. Check the blocklist and exit fullscreen."); return; }
+        StartShare(key, restore, Guid.NewGuid());
+    }
+
+    void StartShare(WindowKey key, Rectangle? restore, Guid id)
+    {
         source = key;
-        original = restore ?? Windows.Bounds(w);
-        var id = tx = Guid.NewGuid();
+        original = restore ?? Windows.Bounds(key.Handle);
+        tx = id;
         started = Environment.TickCount64;
         status("Waiting for the first frame…");
-        _ = link.Send(Kind.Start, id, new Offer(key.App, control).Pack());
+        _ = link.Send(serving == Guid.Empty ? Kind.Start : Kind.Selected, id, new Offer(key.App, control).Pack());
     }
 
     void BeginCapture(WindowKey key, Guid id, int rate)
@@ -236,7 +279,7 @@ internal sealed class Relay
         if (source == null) return;
         var key = source;
         var old = tx;
-        source = null; tx = Guid.Empty;
+        source = null; serving = tx = Guid.Empty;
         if (parked && Windows.Same(key))
         {
             var place = original.Location;
@@ -251,10 +294,13 @@ internal sealed class Relay
     }
     public void ReturnViewer(bool notify = true)
     {
-        if (viewer == null) return;
+        if (viewer == null && selected == null) return;
         var v = viewer; viewer = null;
-        var id = rx; rx = Guid.Empty;
-        v.Dispose();
+        var id = pending != Guid.Empty ? pending : rx;
+        rx = Guid.Empty;
+        firstFrame = false;
+        if (selected != null) CancelSelection();
+        else v?.Dispose();
         if (notify) _ = link.Send(Kind.End, id);
         status("Window returned.");
     }
@@ -264,6 +310,7 @@ internal sealed class Relay
         disposed = true;
         watch.Stop(); watch.Dispose(); cue.Dispose();
         Recall("Disconnected.", false); ReturnViewer(false);
+        ApplyWindows([]);
         link.Dispose();
     }
 }

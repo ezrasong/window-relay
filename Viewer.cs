@@ -69,6 +69,25 @@ internal sealed class Viewer : Form
     nint decoder;
     Size videoSize;
     public bool Hardware => decoder != 0;
+    internal void ShowMinimized()
+    {
+        WindowState = FormWindowState.Minimized;
+        Show();
+    }
+
+    internal void Rest()
+    {
+        if (IsDisposed) return;
+        if (WindowState != FormWindowState.Minimized) WindowState = FormWindowState.Minimized;
+        StopVideo();
+        image?.Dispose();
+        image = null;
+        videoSize = Size.Empty;
+        viewport = Rectangle.Empty;
+        held = false;
+        Invalidate();
+    }
+
     internal void StopVideo()
     {
         if (decoder == 0) return;
