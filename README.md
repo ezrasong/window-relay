@@ -2,7 +2,7 @@
 
 Share one live desktop app window between two Windows PCs on a private network. The app runs on its original PC, so open tabs, unsaved edits and terminals stay in place. The other PC gets a streamed view with optional mouse and keyboard control.
 
-**Windows x64 preview · 0.6** · Both PCs must stay awake. You can use [Mouse Without Borders](https://learn.microsoft.com/windows/powertoys/mouse-without-borders) to move your pointer between PCs. Window Relay pairs separately and never needs your PowerToys security key.
+**Windows x64 preview · 0.7** · Both PCs must stay awake. You can use [Mouse Without Borders](https://learn.microsoft.com/windows/powertoys/mouse-without-borders) to move your pointer between PCs. Window Relay pairs separately and never needs your PowerToys security key.
 
 <p>
   <img src="docs/choose.png" width="48%" alt="Choosing between Chrome, Visual Studio Code and Windows Character Map">
@@ -11,7 +11,7 @@ Share one live desktop app window between two Windows PCs on a private network. 
 
 ## Get started
 
-[Download Window Relay 0.6.0 for Windows x64](https://github.com/ezrasong/window-relay/releases/download/v0.6.0/WindowRelay-0.6.0-win-x64.zip) or [build the app](#build-and-test). Extract the entire ZIP on both PCs. Keep `WindowVideo.dll` beside `WindowRelay.exe` for hardware acceleration. Run the executable as a regular user. The self-contained build is unsigned and includes the .NET runtime. **Install 0.6 on both PCs.** Older versions cannot read the new display scaling information.
+[Download Window Relay 0.7.0 for Windows x64](https://github.com/ezrasong/window-relay/releases/download/v0.7.0/WindowRelay-0.7.0-win-x64.zip) or [build the app](#build-and-test). Extract the entire ZIP on both PCs. Keep `WindowVideo.dll` beside `WindowRelay.exe` for hardware acceleration. Run the executable as a regular user. The self-contained build is unsigned and includes the .NET runtime. **Install 0.7 on both PCs.** Older versions cannot receive the larger frames. Replace the DLL along with the executable.
 
 ### Choose what to share
 
@@ -33,7 +33,7 @@ The viewer shows the original app's title bar, tabs, theme and sidebars. Opening
 
 Window Relay reads the [Windows DPI of each window](https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-getdpiforwindow). A 1250 × 750 window at 125% opens at 1000 × 600 on a 100% display. Moving the viewer between monitors follows their Windows scale settings. If the window would extend beyond the work area, Relay scales it down to keep all four edges visible. The active stream sends the source dimensions and DPI when capture starts or changes size.
 
-The picture is still video. Compression, the 1920 × 1200 stream limit and scaling up on a higher-density screen can soften text. Legacy apps that report a fixed DPI may appear at a different size.
+A 3440 × 1440 frame now travels at its original resolution. For the sharpest text, use the same Windows scale on both displays and keep the shared window within the receiving work area. The viewer still fits around the taskbar. Fullscreen and borderless fullscreen exclusions still apply. Video compression or enlarging a smaller source can soften text. Legacy apps that report a fixed DPI may appear at a different size.
 
 | Viewer control | Result |
 | --- | --- |
@@ -113,7 +113,7 @@ With drag detection enabled you can also press F10 and drag the viewer's outer t
 - Share one visible, top-level app window at a time. Fullscreen and borderless fullscreen windows covering a monitor, minimized or hidden windows, capture-protected content, tool windows, owned dialogs and system shell surfaces cannot be shared as standalone windows. Some custom windows or unusually large or small windows may be unavailable.
 - Built-in exclusions include known VALORANT, Apex Legends and CS2 executable names. Add other games and sensitive apps to **Blocked apps** before pairing. The peer receives the executable name to check the offer before capture starts. Names are supplied by the sender and do not verify publisher identity.
 - Sharing includes **everything displayed in the selected window**, including tabs or projects opened later. Return the window before opening sensitive material. There is no desktop capture fallback, audio transport, automatic clipboard forwarding, autostart or Windows service.
-- [Windows Graphics Capture](https://learn.microsoft.com/windows/win32/api/windows.graphics.capture.interop/nf-windows-graphics-capture-interop-igraphicscaptureiteminterop-createforwindow) supplies frames to the NVIDIA hardware encoder (NVENC). The receiver uses Windows Media Foundation and Direct3D 11 for H.264 playback. Video is limited to 1920 × 1200 with up to two frames in flight. Missing or unsupported acceleration can fall back to CPU JPEG at up to 15 fps. Large or animated windows still consume CPU, GPU and network bandwidth.
+- [Windows Graphics Capture](https://learn.microsoft.com/windows/win32/api/windows.graphics.capture.interop/nf-windows-graphics-capture-interop-igraphicscaptureiteminterop-createforwindow) supplies frames to the NVIDIA hardware encoder (NVENC). The receiver uses Windows Media Foundation and Direct3D 11 for H.264 playback. Both video paths preserve source resolution up to 3840 × 2160 with up to two frames in flight. Larger frames scale down proportionally. Missing or unsupported acceleration can fall back to CPU JPEG at up to 15 fps. Large or animated windows still consume CPU, GPU and network bandwidth.
 - Input supports basic clicks, scrolling, printable text and navigation keys. Separate popups, shortcuts, input methods, focus and terminal editing may behave differently from local use.
 - Window Relay samples Windows move and resize state on a sending PC. Optional input goes to the selected window through window messages. The app does not modify PowerToys or games, install a driver or inject system-wide input. **There is no game publisher approval or anti-cheat guarantee.** Receive only affects Window Relay alone.
 - Settings live in `%LOCALAPPDATA%\WindowRelay\settings.json`. The host accepts one private IPv4 peer. Use only on a trusted network.
@@ -132,7 +132,7 @@ if ($test.ExitCode -ne 0) { throw 'Window Relay tests failed' }
 
 The smoke test uses a generated window, two local dashboards and TLS over localhost. It renders both dashboard themes at multiple display scales. Replace `--self-test` with `--app-test` to test Chrome and VS Code installed under Program Files and Windows Character Map. When Helium is installed under Program Files, the test also drives a temporary browser profile through the paired viewer. It opens isolated profiles with local test files. Reports, screenshots and fixture directories stay beside the log. Gesture tests use simulated coordinates and leave the physical pointer alone.
 
-To compare CPU scheduling, use `--benchmark` and `--benchmark-pinned` in place of `--self-test` with different log names. Each run draws a synthetic moving window and measures local capture, encoding and viewer presentation at a 120 fps cap. Both modes use below-normal priority. Pinning applies to the whole test process, including the source. CPU cost includes drawing the test scene. These measurements exclude the network and do not measure game FPS or input latency.
+To compare CPU scheduling, use `--benchmark` and `--benchmark-pinned` in place of `--self-test` with different log names. Each run draws a synthetic moving window and measures local capture, encoding and viewer presentation at a 120 fps cap. Both modes use below-normal priority. Pinning applies to the whole test process, including the source. CPU cost includes drawing the test scene. For a 3440 × 1440 motion test use `--benchmark-ultrawide` on a display with at least that much usable space. These measurements exclude the network and do not measure game FPS or input latency.
 
 **Validation scope.** Local tests cover capture, pairing, filtering, restoration, simulated fullscreen transitions, viewer focus changes and link transfer. The tests activate a window directly and do not press the physical Alt+Tab keys or drop a link in Helium. Popup tests check a synthetic popup image and real Helium menu hit testing separately. Physical two-PC handoff and game compatibility remain unverified. Before regular use, pair both PCs, share a disposable window, check typing in a harmless document and confirm the original returns after closing the viewer and after disconnecting. Check that a blocked app and both fullscreen modes stay local.
 
