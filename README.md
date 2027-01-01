@@ -2,7 +2,7 @@
 
 Share one live desktop app window between two Windows PCs on a private network. The app runs on its original PC, so open tabs, unsaved edits and terminals stay in place. The other PC gets a streamed view with optional mouse and keyboard control.
 
-**Windows x64 preview · 0.7** · Both PCs must stay awake. You can use [Mouse Without Borders](https://learn.microsoft.com/windows/powertoys/mouse-without-borders) to move your pointer between PCs. Window Relay pairs separately and never needs your PowerToys security key.
+**Windows x64 preview · 0.8** · Both PCs must stay awake. You can use [Mouse Without Borders](https://learn.microsoft.com/windows/powertoys/mouse-without-borders) to move your pointer between PCs. Window Relay pairs separately and never needs your PowerToys security key.
 
 <p>
   <img src="docs/choose.png" width="48%" alt="Choosing between Chrome, Visual Studio Code and Windows Character Map">
@@ -11,7 +11,7 @@ Share one live desktop app window between two Windows PCs on a private network. 
 
 ## Get started
 
-[Download Window Relay 0.7.0 for Windows x64](https://github.com/ezrasong/window-relay/releases/download/v0.7.0/WindowRelay-0.7.0-win-x64.zip) or [build the app](#build-and-test). Extract the entire ZIP on both PCs. Keep `WindowVideo.dll` beside `WindowRelay.exe` for hardware acceleration. Run the executable as a regular user. The self-contained build is unsigned and includes the .NET runtime. **Install 0.7 on both PCs.** Older versions cannot receive the larger frames. Replace the DLL along with the executable.
+[Download Window Relay 0.8.0 for Windows x64](https://github.com/ezrasong/window-relay/releases/download/v0.8.0/WindowRelay-0.8.0-win-x64.zip) or [build the app](#build-and-test). Extract the entire ZIP on both PCs. Keep `WindowVideo.dll` beside `WindowRelay.exe` for hardware acceleration. Run the executable as a regular user. The self-contained build is unsigned and includes the .NET runtime. **Install 0.8 on both PCs.** Older versions cannot receive lossless updates. Replace the DLL along with the executable.
 
 ### Choose what to share
 
@@ -76,11 +76,19 @@ This sends a single HTTP or HTTPS address, including its query and fragment. Rev
 
 ### Gaming and performance
 
+Keep the mouse and keyboard plugged into the gaming PC. Enable **Allow remote control** on the main PC, then select its apps with Alt+Tab from the gaming PC. The focused viewer forwards supported clicks and keys. Switching away ends a held drag and keeps subsequent input local to Window Relay's receiving PC. Mouse Without Borders is optional for this workflow and has its own independent input settings.
+
 Start with **Receive only** on the gaming PC and **Settings → Performance → 120 fps** on both machines. The lower frame rate limit applies. This sets a ceiling for the shared window. Actual throughput depends on the source, display, hardware and network.
 
 - In receive-only mode Window Relay runs at below-normal CPU priority while connected. By default Windows schedules it across the available processors. **Use one logical processor** pins Window Relay to the last allowed logical processor for that session. This can cause stutter and does not reserve a physical core or change the game's CPU settings.
-- When a fullscreen or borderless fullscreen app takes focus, a receive-only PC checks once per second while viewing, returns the window and declines new handoffs. Detection uses Windows notification state and foreground window bounds. It can miss windowed games or trigger for other fullscreen apps.
+- Switching away from an Alt+Tab entry returns it immediately. For a dragged window, the receive-only PC checks for fullscreen on focus loss and every 125 ms while viewing. Detection uses Windows notification state and foreground window bounds. It can miss windowed games or trigger for other fullscreen apps.
 - For predictable behavior before a match, minimize the dashboard, right-click its tray icon and choose **Pause sharing**. This returns active windows, stops video and keeps the connection alive. Choose **Resume sharing** and share again afterward. Minimizing the viewer also returns its window. For the lowest overhead, exit Window Relay.
+
+### Lossless detail when motion stops
+
+Motion uses low-latency, variable-bitrate H.264 with the [Windows decoder](https://learn.microsoft.com/windows/win32/medfound/h-264-video-decoder) in NV12 (4:2:0), or JPEG fallback. After about 650 ms without a new capture, the sender compresses the original BGRA pixels of a window up to 3840 × 2160. The receiver applies the correction only after the entire image arrives. At matching dimensions, the hardware viewer writes those pixels directly to its display buffer. No additional setup is needed.
+
+New frames interrupt the correction. Up to two 128 KiB blocks plus headers can be in flight. A still update briefly uses CPU, memory and network bandwidth on both machines. Its size depends on the image. Continuous animation or a blinking caret can keep the window in video mode. Scaling, display color management and HDR can still affect the result.
 
 ### Pair the PCs
 
