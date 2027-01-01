@@ -137,6 +137,10 @@ internal static class AppTests
             await Expect("Relay first");
             var key = Windows.Identify(app.MainWindowHandle, []);
             if (key == null || key.Pid != app.Id) throw new Exception("Unexpected browser fixture.");
+            if (key.App != "helium" || Windows.Identify(key.Handle, ["chrome.exe"]) != null ||
+                Windows.Identify(key.Handle, ["Helium.exe"]) != null)
+                throw new Exception("Helium identity or blocklist mismatch.");
+            log.Add("PASS  Helium respects both browser and executable exclusions");
             var bounds = Windows.Bounds(key.Handle);
             if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 26100))
             {
@@ -156,6 +160,7 @@ internal static class AppTests
             }
             await ExerciseRelay(key, bounds, log, async viewer =>
             {
+                if (viewer.AppName != "Helium") throw new Exception("Unexpected Helium viewer label.");
                 viewer.Activate();
                 viewer.Focus();
                 await Task.Delay(350);
@@ -221,7 +226,7 @@ internal static class AppTests
         using var b = joining.Result;
         using var ui = new Control();
         ui.CreateControl();
-        var host = new Relay(ui, a, Edge.Right, [], key.App == "chrome", true, s => log.Add("Host: " + s), enumerate: () => [key]);
+        var host = new Relay(ui, a, Edge.Right, [], BrowserKeys.Supports(key.App), true, s => log.Add("Host: " + s), enumerate: () => [key]);
         bool fullscreen = false;
         string[] blocked = key.App == "charmap" ? ["CHARMAP.EXE"] : [];
         var join = new Relay(ui, b, Edge.Left, blocked, false, true, s => log.Add("Peer: " + s), receiveOnly: true, fullscreen: () => fullscreen);
@@ -302,7 +307,7 @@ internal static class AppTests
                 join.Pause(false);
                 log.Add("PASS  Pause removes remote Alt+Tab entries");
             }
-            if (key.App == "chrome")
+            if (BrowserKeys.Supports(key.App))
             {
                 foreach (bool manual in new[] { true, false })
                 {
@@ -329,7 +334,7 @@ internal static class AppTests
             if (!join.Viewing || !host.Sharing || Windows.Bounds(key.Handle).Location == original.Location)
                 throw new Exception("No visible handoff for " + key.App);
             log.Add("INFO  " + key.App + (join.HardwareViewing ? " Direct3D video" : " JPEG"));
-            if (key.App == "chrome")
+            if (BrowserKeys.Supports(key.App))
             {
                 var shown = join.ActiveViewer!;
                 if (exercise != null) await exercise(shown);
@@ -343,7 +348,7 @@ internal static class AppTests
                     throw new Exception("Parked window resize failed: " + Windows.Frame(key.Handle));
                 await Task.Delay(400);
                 if (!host.Sharing || !join.Viewing) throw new Exception("Resize interrupted sharing.");
-                log.Add("PASS  Parked Chrome reflows after a viewer resize");
+                log.Add("PASS  Parked " + Windows.AppName(key.App) + " reflows after a viewer resize");
                 fullscreen = true;
             }
             else if (key.App == "charmap") join.ReturnViewer();
@@ -353,7 +358,7 @@ internal static class AppTests
                 throw new Exception("Window failed to return after handoff.");
             if (Windows.Bounds(key.Handle).Size != original.Size) throw new Exception("Original size not restored.");
             log.Add("PASS  " + key.App + " viewer with automatic restore on " +
-                (key.App switch { "chrome" => "simulated fullscreen", "charmap" => "return", _ => "link loss" }));
+                (key.App switch { "chrome" or "helium" => "simulated fullscreen", "charmap" => "return", _ => "link loss" }));
         }
         finally
         {

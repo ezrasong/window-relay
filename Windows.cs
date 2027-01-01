@@ -86,6 +86,7 @@ internal static class Windows
     public static string AppName(string name) => name switch
     {
         "chrome" => "Google Chrome",
+        "helium" => "Helium",
         "code" => "Visual Studio Code",
         _ => name + ".exe"
     };
@@ -104,7 +105,8 @@ internal static class Windows
     };
     public static bool Allowed(string name, IEnumerable<string> denied) =>
         Offer.Valid(name) && !Excluded.Contains(name) &&
-        !denied.Any(entry => string.Equals(Normalize(entry), name, StringComparison.OrdinalIgnoreCase));
+        !denied.Any(entry => string.Equals(Normalize(entry), name, StringComparison.OrdinalIgnoreCase) ||
+            (name.Equals("helium", StringComparison.OrdinalIgnoreCase) && Normalize(entry) == "chrome"));
 
     public static WindowKey? Identify(nint w, IEnumerable<string> denied)
     {
@@ -114,6 +116,14 @@ internal static class Windows
             using var p = Process.GetProcessById((int)pid);
             var app = p.ProcessName.ToLowerInvariant();
             if (!Allowed(app, denied)) return null;
+            // The Windows Helium build uses chrome.exe. Resolve only its
+            // local install suffix. No executable path is sent to the peer.
+            if (app == "chrome" && p.MainModule?.FileName.EndsWith(
+                @"\Helium\Application\chrome.exe", StringComparison.OrdinalIgnoreCase) == true)
+            {
+                app = "helium";
+                if (!Allowed(app, denied)) return null;
+            }
             WindowKey key = new(w, pid, app);
             return Eligible(key) ? key : null;
         }
