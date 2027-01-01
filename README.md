@@ -2,7 +2,7 @@
 
 Share one live desktop app window between two Windows PCs on a private network. The app runs on its original PC, so open tabs, unsaved edits and terminals stay in place. The other PC gets a streamed view with optional mouse and keyboard control.
 
-**Windows x64 preview · 0.3** · Both PCs must stay awake. You can use [Mouse Without Borders](https://learn.microsoft.com/windows/powertoys/mouse-without-borders) to move your pointer between PCs. Window Relay pairs separately and never needs your PowerToys security key.
+**Windows x64 preview · 0.4** · Both PCs must stay awake. You can use [Mouse Without Borders](https://learn.microsoft.com/windows/powertoys/mouse-without-borders) to move your pointer between PCs. Window Relay pairs separately and never needs your PowerToys security key.
 
 <p>
   <img src="docs/choose.png" width="48%" alt="Choosing between Chrome, Visual Studio Code and Windows Character Map">
@@ -11,13 +11,29 @@ Share one live desktop app window between two Windows PCs on a private network. 
 
 ## Get started
 
-[Download Window Relay 0.3.0 for Windows x64](https://github.com/ezrasong/window-relay/releases/download/v0.3.0/WindowRelay-0.3.0-win-x64.zip) or [build the app](#build-and-test). Extract the entire ZIP on both PCs. Keep `WindowVideo.dll` beside `WindowRelay.exe` for hardware acceleration. Run the executable as a regular user. The self-contained build is unsigned and includes the .NET runtime. Update both PCs together because the 0.3 pairing protocol is incompatible with 0.2.
+[Download Window Relay 0.4.0 for Windows x64](https://github.com/ezrasong/window-relay/releases/download/v0.4.0/WindowRelay-0.4.0-win-x64.zip) or [build the app](#build-and-test). Extract the entire ZIP on both PCs. Keep `WindowVideo.dll` beside `WindowRelay.exe` for hardware acceleration. Run the executable as a regular user. The self-contained build is unsigned and includes the .NET runtime. Update both PCs together because 0.4 uses a new pairing protocol.
 
 ### Choose what to share
 
 - On each PC, open **Settings**. Set **Drop edge** to the side facing the other display. Under **Blocked apps**, enter the executable names to exclude, such as `Discord.exe, steam.exe`. Use commas or line breaks. Choose **Done**. The blocklist on either PC can prevent sharing. Names are case-insensitive and the `.exe` suffix is optional.
 - On a gaming PC, enable **Receive only** to disable local window sharing and drag detection. Leave it off for two-way sharing.
 - Sessions start with remote control off. To let the other PC click and type, enable **Allow remote control** on the PC that owns the window. This resets on disconnect. **Only grant access to a fully trusted PC.** Someone who can type in VS Code can also use its terminal.
+
+### Alt+Tab between PCs
+
+1. On the gaming PC, turn on **Receive only** and **Use Alt+Tab across PCs**. On the main PC, leave **Receive only** off and turn on **Use Alt+Tab across PCs**. Both PCs must enable the switcher for the session.
+2. On the main PC, block sensitive apps in **Settings** before pairing. **This grants the paired PC access to any eligible window, including windows you open later.** Enable **Allow remote control** only if you trust that PC to click and type in those apps.
+3. Pair the PCs and leave the apps you want to reach visible on the main PC. On the gaming PC, press **Alt+Tab** as usual and choose a **Remote** entry alongside your local apps. No individual setup is needed for Discord, Helium or other eligible apps.
+
+The main PC refreshes the list about every 2.5 seconds. Up to 24 remote windows get minimized entries in the Windows task switcher and taskbar. The list uses executable names and numbers duplicate windows. It does not send document titles or live thumbnails. Windows handles Alt+Tab itself. Only the selected remote entry streams. Returning to another app stops that stream and releases the decoder. The original stays in place on the main PC. Closing the outer viewer returns it to the switcher.
+
+**Pause sharing** in the tray to remove remote entries temporarily. **Disconnect** to revoke access. Both Alt+Tab and input permission reset after disconnect. Fullscreen detection can decline a selection until the game has actually lost focus. No game or anti-cheat compatibility has been verified.
+
+### Open a page in another Helium profile
+
+With the PCs paired, drag a web address or link from the main PC into **Send a browser link**. Alternatively, copy the page address and choose **Paste and send**. On the gaming PC, open the Window Relay dashboard and drag the received address onto the tab strip of the Helium window for the profile you want. If drag and drop is unavailable, choose **Copy link**, open a new tab and paste the address.
+
+This sends a single HTTP or HTTPS address, including its query and fragment. Review the destination and avoid sending private access links. Nothing opens automatically. The receiving browser uses its own sign-in and cookies. The original tab stays open. Page state, history and unsaved edits do not transfer. To keep using the live tab on the main PC, select its remote window instead.
 
 ### Gaming and performance
 
@@ -41,7 +57,7 @@ Choose a desktop window under **Available windows** and select **Share window**.
 
 To share by dragging, move the title bar to your configured drop edge. **Release on the green strip before your pointer crosses to the other PC.** The drop area extends 56 physical pixels from the edge, excluding the top and bottom 60 pixels. Then move your pointer across with Mouse Without Borders. If Windows Snap or the mouse switch takes over, use the window list.
 
-The viewer opens without taking focus. Click inside to interact if remote control is enabled. Resize the viewer to scale the image. Once the viewer confirms the first frame, the sender moves a restored original almost entirely off the desktop. To leave it in place, turn off **Move the original aside** before pairing.
+A manually shared viewer opens without taking focus. Click inside to interact if remote control is enabled. Resize the viewer to scale the image. Once the viewer confirms the first frame, the sender moves a restored original almost entirely off the desktop. To leave it in place, turn off **Move the original aside** before pairing.
 
 To return the window, choose **Return window** on either PC or close the viewer using its **outer** title bar. With drag detection enabled you can also drag the outer title bar to the drop edge. Clicking a close button inside the streamed picture can close the real app.
 
@@ -55,7 +71,7 @@ To return the window, choose **Return window** on either PC or close the viewer 
 
 - Share one visible, top-level app window at a time. Fullscreen and borderless fullscreen windows covering a monitor, minimized or hidden windows, capture-protected content, tool windows, owned dialogs and system shell surfaces are excluded. Some custom windows or unusually large or small windows may be unavailable.
 - Built-in exclusions include known VALORANT, Apex Legends and CS2 executable names. Add other games and sensitive apps to **Blocked apps** before pairing. The peer receives the executable name to check the offer before capture starts. Names are supplied by the sender and do not verify publisher identity.
-- Sharing includes **everything displayed in the selected window**, including tabs or projects opened later. Return the window before opening sensitive material. There is no desktop capture fallback, audio transport, clipboard forwarding, autostart or Windows service.
+- Sharing includes **everything displayed in the selected window**, including tabs or projects opened later. Return the window before opening sensitive material. There is no desktop capture fallback, audio transport, automatic clipboard forwarding, autostart or Windows service.
 - [Windows Graphics Capture](https://learn.microsoft.com/windows/win32/api/windows.graphics.capture.interop/nf-windows-graphics-capture-interop-igraphicscaptureiteminterop-createforwindow) supplies frames to the NVIDIA hardware encoder (NVENC). The receiver uses Windows Media Foundation and Direct3D 11 for H.264 playback. Video is limited to 1920 × 1200 with up to two frames in flight. Missing or unsupported acceleration can fall back to CPU JPEG at up to 15 fps. Large or animated windows still consume CPU, GPU and network bandwidth.
 - Input supports basic clicks, scrolling, printable text and navigation keys. Separate popups, shortcuts, input methods, focus and terminal editing may behave differently from local use.
 - Window Relay samples Windows move and resize state on a sending PC. Optional input goes to the selected window through window messages. The app does not modify PowerToys or games, install a driver or inject system-wide input. **There is no game publisher approval or anti-cheat guarantee.** Receive only affects Window Relay alone.
@@ -77,7 +93,11 @@ The smoke test uses a generated window, two local dashboards and TLS over localh
 
 To compare CPU scheduling, use `--benchmark` and `--benchmark-pinned` in place of `--self-test` with different log names. Each run draws a synthetic moving window and measures local capture, encoding and viewer presentation at a 120 fps cap. Both modes use below-normal priority. Pinning applies to the whole test process, including the source. CPU cost includes drawing the test scene. These measurements exclude the network and do not measure game FPS or input latency.
 
-**Validation scope.** Local tests cover capture, pairing, filtering, restoration and simulated fullscreen transitions. Physical two-PC handoff and game compatibility remain unverified. Before regular use, pair both PCs, share a disposable window, check typing in a harmless document and confirm the original returns after closing the viewer and after disconnecting. Check that a blocked app and both fullscreen modes stay local.
+**Validation scope.** Local tests cover capture, pairing, filtering, restoration simulated fullscreen transitions, viewer focus changes and link transfer. The tests activate a window directly and do not press the physical Alt+Tab keys or drop a link in Helium. Physical two-PC handoff and game compatibility remain unverified. Before regular use, pair both PCs, share a disposable window, check typing in a harmless document and confirm the original returns after closing the viewer and after disconnecting. Check that a blocked app and both fullscreen modes stay local.
+
+## License
+
+Window Relay is available under the [MIT License](LICENSE). See the [third-party notices](THIRD-PARTY-NOTICES.txt) for the native video build.
 
 ## Relationship to PowerToys
 
