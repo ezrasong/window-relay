@@ -89,10 +89,14 @@ internal sealed partial class Relay
             slots.Add(token, (window, row.Offer));
             window.Text = "Remote · " + window.Text;
             window.ShowMinimized();
-            window.Activated += (_, _) =>
+            // Windows can restore the viewer before focus arrives, with no
+            // further resize or activation event. Selection is idempotent.
+            void OnFocus(object? sender, EventArgs args)
             {
                 if (window.WindowState != FormWindowState.Minimized) SelectWindow(token, window);
-            };
+            }
+            window.Activated += OnFocus;
+            window.GotFocus += OnFocus;
             window.Resize += (_, _) =>
             {
                 if (window.WindowState == FormWindowState.Minimized) LeaveWindow(window);
