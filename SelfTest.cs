@@ -504,6 +504,8 @@ internal static class SelfTest
         using var large = new SampleWindow { FormBorderStyle = FormBorderStyle.None, Location = location };
         large.Paint += (_, e) =>
         {
+            for (int i = 0; i < 16; i++)
+                e.Graphics.FillRectangle(i % 2 == 0 ? Brushes.Red : Brushes.Blue, 900 + i, 500, 1, 24);
             foreach (int x in new[] { 32, 1700, 3376 })
                 for (int i = 0; i < 32; i++)
                     e.Graphics.FillRectangle(i % 2 == 0 ? Brushes.White : Brushes.Black, x + i, 700, 1, 40);
@@ -513,11 +515,18 @@ internal static class SelfTest
         large.Refresh();
         await Task.Delay(180);
         var captured = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var snapshot = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        StillFrame? assembled = null;
         using var wide = new Capture(large.Handle, () => true, data =>
         {
+            assembled = null;
             captured.TrySetResult(data);
             return Task.CompletedTask;
-        }, error => captured.TrySetException(new Exception(error)), 120);
+        }, error => captured.TrySetException(new Exception(error)), 120, detail: part =>
+        {
+            if ((assembled ??= new StillFrame(size)).Append(part) is { } pixels) snapshot.TrySetResult(pixels);
+            return Task.CompletedTask;
+        });
         var packet = await captured.Task.WaitAsync(TimeSpan.FromSeconds(5));
         var received = receiver.Read();
         await sender.Send(Kind.Frame, id, packet);
@@ -549,6 +558,35 @@ internal static class SelfTest
         }, error => sharp.TrySetException(new Exception(error)));
         await sharp.Task.WaitAsync(TimeSpan.FromSeconds(4));
         Check(true, "One-pixel stripes survive at the left, middle and right of the 3440 x 1440 viewer");
+        readback.Dispose();
+        var exact = await snapshot.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        output.SetLayout(new WindowLayout(size, WindowLayout.DpiOf(output.Handle)));
+        Check(output.PresentStill(size, exact) && output.ShowingStill && output.Hardware == hardware,
+            "Lossless presentation keeps the active decoder");
+        output.Update();
+        var verified = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        StillFrame? actual = null;
+        using var verify = new Capture(output.Handle, () => true, data =>
+        {
+            actual = null;
+            return Task.CompletedTask;
+        }, error => verified.TrySetException(new Exception(error)), detail: part =>
+        {
+            if ((actual ??= new StillFrame(size)).Append(part) is { } result)
+            {
+                for (int x = 900; x < 916; x++)
+                {
+                    int offset = (510 * size.Width + x) * 4;
+                    if (!result.AsSpan(offset, 3).SequenceEqual(exact.AsSpan(offset, 3)) ||
+                        result[offset + (x % 2 == 0 ? 2 : 0)] != 255)
+                        throw new Exception("Changed RGB detail at " + x + ": " + Convert.ToHexString(result.AsSpan(offset, 3)));
+                }
+                verified.TrySetResult();
+            }
+            return Task.CompletedTask;
+        });
+        await verified.Task.WaitAsync(TimeSpan.FromSeconds(6));
+        Check(true, "Lossless one-pixel red and blue lines read back exactly at 3440 x 1440");
 
         static Size JpegSize(byte[] data)
         {

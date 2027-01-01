@@ -329,13 +329,19 @@ struct Decoder {
         check(sample->GetBufferByIndex(0, &buffer));
         check(buffer.As(&gpu));
         check(gpu->GetResource(IID_PPV_ARGS(&texture)));
+        UINT slice;
+        check(gpu->GetSubresourceIndex(&slice));
+        render(texture.Get(), slice, w, h, width, height, dest);
+    }
+
+    void render(ID3D11Texture2D* texture, UINT slice, UINT srcW, UINT srcH, UINT width, UINT height, RECT dest) {
         if (width != outW || height != outH) resize(width, height);
         D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC input{};
         input.ViewDimension = D3D11_VPIV_DIMENSION_TEXTURE2D;
-        check(gpu->GetSubresourceIndex(&input.Texture2D.ArraySlice));
+        input.Texture2D.ArraySlice = slice;
         ComPtr<ID3D11VideoProcessorInputView> view;
-        check(video->CreateVideoProcessorInputView(texture.Get(), formats.Get(), &input, &view));
-        RECT src{0, 0, LONG(w), LONG(h)};
+        check(video->CreateVideoProcessorInputView(texture, formats.Get(), &input, &view));
+        RECT src{0, 0, LONG(srcW), LONG(srcH)};
         processorContext->VideoProcessorSetStreamSourceRect(processor.Get(), 0, TRUE, &src);
         processorContext->VideoProcessorSetStreamDestRect(processor.Get(), 0, TRUE, &dest);
         D3D11_VIDEO_PROCESSOR_STREAM stream{};
@@ -343,6 +349,27 @@ struct Decoder {
         stream.pInputSurface = view.Get();
         check(processorContext->VideoProcessorBlt(processor.Get(), target.Get(), 0, 1, &stream));
         check(swap->Present(0, 0));
+    }
+
+    // Keep the H.264 reference frames intact. The next predicted frame must
+    // still decode normally, even if the viewer has shown a still for minutes.
+    void still(const BYTE* pixels, UINT srcW, UINT srcH, UINT width, UINT height, RECT dest) {
+        ComPtr<ID3D11Texture2D> texture;
+        if (width == srcW && height == srcH) {
+            if (width != outW || height != outH) resize(width, height);
+            check(swap->GetBuffer(0, IID_PPV_ARGS(&texture)));
+            context->UpdateSubresource(texture.Get(), 0, nullptr, pixels, srcW * 4, 0);
+            check(swap->Present(0, 0));
+            return;
+        }
+        D3D11_TEXTURE2D_DESC desc{};
+        desc.Width = srcW;
+        desc.Height = srcH;
+        desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
+        desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        D3D11_SUBRESOURCE_DATA data{pixels, srcW * 4, 0};
+        check(device->CreateTexture2D(&desc, &data, &texture));
+        render(texture.Get(), 0, srcW, srcH, width, height, dest);
     }
 
     HRESULT decode(BYTE* bytes, DWORD length, UINT width, UINT height, RECT dest) {
@@ -389,3 +416,12 @@ API HRESULT Decode(Decoder** state, HWND hwnd, BYTE* data, int length, UINT w, U
 } catch (HRESULT hr) { return hr; } catch (...) { return E_FAIL; }
 
 API void FreeDecoder(Decoder* state) { delete state; }
+
+API HRESULT PresentStill(Decoder* state, const BYTE* pixels, UINT length, UINT w, UINT h,
+                         UINT width, UINT height, RECT dest) try {
+    if (!state || !pixels || !w || !h || !width || !height ||
+        ((w + 1) & ~1u) != state->w || ((h + 1) & ~1u) != state->h ||
+        UINT64(w) * h * 4 != length) return E_INVALIDARG;
+    state->still(pixels, w, h, width, height, dest);
+    return S_OK;
+} catch (HRESULT hr) { return hr; } catch (...) { return E_FAIL; }

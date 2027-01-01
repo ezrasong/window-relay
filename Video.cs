@@ -32,6 +32,8 @@ internal static class Video
     static extern int Decode(ref nint state, nint hwnd, byte[] data, int length, int w, int h, int width, int height, Windows.Box rect);
     [DllImport(Library), DefaultDllImportSearchPaths(Search)]
     internal static extern void FreeDecoder(nint state);
+    [DllImport(Library), DefaultDllImportSearchPaths(Search)]
+    internal static extern int PresentStill(nint state, byte[] pixels, int length, int w, int h, int width, int height, Windows.Box rect);
 
     public static byte[] Compress(ref nint state, IDirect3DSurface surface, int w, int h, int fps)
     {

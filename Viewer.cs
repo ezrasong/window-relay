@@ -141,6 +141,7 @@ internal sealed partial class Viewer : Form
 
     internal void Rest()
     {
+        ShowingStill = false;
         if (IsDisposed) return;
         resizeDelay?.Stop();
         if (WindowState != FormWindowState.Minimized) WindowState = FormWindowState.Minimized;
@@ -204,6 +205,7 @@ internal sealed partial class Viewer : Form
     }
     public bool Display(byte[] data)
     {
+        ShowingStill = false;
         if (data.Length > 0 && data[0] == 1)
         {
             var size = Video.ReadSize(data);
@@ -227,6 +229,34 @@ internal sealed partial class Viewer : Form
         Invalidate();
         return true;
     }
+    internal bool ShowingStill { get; private set; }
+    internal bool PresentStill(Size size, byte[] pixels)
+    {
+        if (!Visible || WindowState == FormWindowState.Minimized || !Video.Fits(size.Width, size.Height) ||
+            pixels.Length != size.Width * size.Height * 4 || layout?.Pixels != size) return false;
+        var dest = Viewport(size);
+        if (Hardware)
+        {
+            var box = new Windows.Box { L = dest.Left, T = dest.Top, R = dest.Right, B = dest.Bottom };
+            if (Video.PresentStill(decoder, pixels, pixels.Length, size.Width, size.Height, ClientSize.Width, ClientSize.Height, box) < 0)
+                return false;
+        }
+        else
+        {
+            if (image?.Size != size) return false;
+            var rgb = new Bitmap(size.Width, size.Height, System.Drawing.Imaging.PixelFormat.Format32bppRgb);
+            var data = rgb.LockBits(new(Point.Empty, size), System.Drawing.Imaging.ImageLockMode.WriteOnly, rgb.PixelFormat);
+            try { Marshal.Copy(pixels, 0, data.Scan0, pixels.Length); }
+            finally { rgb.UnlockBits(data); }
+            image.Dispose();
+            image = rgb;
+            Invalidate();
+        }
+        viewport = dest;
+        ShowingStill = true;
+        return true;
+    }
+
     void Fit(Size size)
     {
         if (fitted) return;

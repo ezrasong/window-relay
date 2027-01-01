@@ -64,6 +64,14 @@ internal sealed class Capture : IDisposable
     readonly Func<bool> permitted;
     readonly Func<byte[], Task> send;
     readonly Func<Size, Task>? layout;
+    readonly Func<byte[], Task>? detail;
+    readonly SemaphoreSlim detailSlots = new(2, 2);
+    CancellationTokenSource? refining;
+    readonly object gate = new();
+    internal void DetailAccepted()
+    {
+        if (detailSlots.CurrentCount < 2) detailSlots.Release();
+    }
     Size announced;
     readonly Action<string> end;
     readonly SemaphoreSlim arrived = new(0, 1);
@@ -82,10 +90,11 @@ internal sealed class Capture : IDisposable
     readonly CancellationTokenSource stop = new();
     int disposed;
     long next;
-    public Capture(nint hwnd, Func<bool> permitted, Func<byte[], Task> send, Action<string> end, int frameRate = 0, bool flowControl = false, bool popups = false, Func<Size, Task>? layout = null)
+    public Capture(nint hwnd, Func<bool> permitted, Func<byte[], Task> send, Action<string> end, int frameRate = 0, bool flowControl = false, bool popups = false, Func<Size, Task>? layout = null, Func<byte[], Task>? detail = null)
     {
         this.permitted = permitted; this.send = send; this.end = end;
         this.layout = layout;
+        this.detail = detail;
         fps = Video.Rate(frameRate);
         software = frameRate == 0 || !Video.Installed;
         if (flowControl) credits = new SemaphoreSlim(2, 2);
@@ -146,6 +155,8 @@ internal sealed class Capture : IDisposable
     void OnFrame(Direct3D11CaptureFramePool sender, object args)
     {
         if (Interlocked.Exchange(ref pending, 1) == 0) arrived.Release();
+        if (Volatile.Read(ref refining) != null)
+            lock (gate) refining?.Cancel();
     }
 
     // Coalesce frame notifications, keeping the final change even when it falls
@@ -211,6 +222,7 @@ internal sealed class Capture : IDisposable
             {
                 next = now + Stopwatch.Frequency / fps;
                 if (!stop.IsCancellationRequested && permitted()) await send(packet).WaitAsync(stop.Token);
+                await Refine(frame);
                 return;
             }
         }
@@ -220,6 +232,44 @@ internal sealed class Capture : IDisposable
         if (Volatile.Read(ref disposed) != 0) return;
         var jpeg = Encode(cpu);
         if (Volatile.Read(ref disposed) == 0 && permitted()) await send(jpeg).WaitAsync(stop.Token);
+        await Refine(frame, cpu);
+    }
+
+    // Keep one pool frame until motion resumes. No GPU readback in the
+    // hardware motion path. Wait longer than a typical caret blink.
+    async Task Refine(Direct3D11CaptureFrame frame, SoftwareBitmap? existing = null)
+    {
+        if (detail == null || !Video.Fits(size.Width, size.Height) || Volatile.Read(ref pending) != 0) return;
+        if (await arrived.WaitAsync(650, stop.Token))
+        {
+            arrived.Release(); // leave the notification for Pump
+            return;
+        }
+        using var idle = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+        lock (gate) refining = idle;
+        try
+        {
+            if (Volatile.Read(ref pending) != 0 || !permitted()) return;
+            using var copy = existing == null ? await SoftwareBitmap.CreateCopyFromSurfaceAsync(frame.Surface) : null;
+            var snapshot = existing ?? copy!;
+            if (idle.IsCancellationRequested || snapshot.PixelWidth != size.Width || snapshot.PixelHeight != size.Height) return;
+            var pixels = GC.AllocateUninitializedArray<byte>(size.Width * size.Height * 4);
+            snapshot.CopyToBuffer(pixels.AsBuffer());
+            foreach (var part in StillFrame.Packets(pixels))
+            {
+                idle.Token.ThrowIfCancellationRequested();
+                if (credits != null && !await detailSlots.WaitAsync(1000, idle.Token)) return;
+                if (idle.IsCancellationRequested || !permitted())
+                {
+                    if (credits != null) DetailAccepted();
+                    return;
+                }
+                await detail(part).WaitAsync(idle.Token);
+            }
+        }
+        catch (OperationCanceledException) when (idle.IsCancellationRequested) { }
+        catch (COMException) { } // A failed optional surface copy leaves live video usable.
+        finally { lock (gate) refining = null; }
     }
 
     void ResetEncoder()
