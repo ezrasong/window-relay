@@ -2,7 +2,7 @@
 
 Share one live desktop app window between two Windows PCs on a private network. The app runs on its original PC, so open tabs, unsaved edits and terminals stay in place. The other PC gets a streamed view with optional mouse and keyboard control.
 
-**Windows x64 preview · 0.12** · Both PCs must be awake to share windows. [Wake-on-LAN](#wake-the-other-pc-automatically) can wake either PC during boot, at sign-in or on resume. You can use [Mouse Without Borders](https://learn.microsoft.com/windows/powertoys/mouse-without-borders) to move your pointer between PCs. Window Relay pairs separately and never needs your PowerToys security key.
+**Windows x64 preview · 0.13** · Both PCs must be awake to share windows. [Wake-on-LAN](#wake-the-other-pc-automatically) can wake either PC during boot, at sign-in or on resume. You can use [Mouse Without Borders](https://learn.microsoft.com/windows/powertoys/mouse-without-borders) to move your pointer between PCs. Window Relay pairs separately and never needs your PowerToys security key.
 
 <p>
   <img src="docs/choose.png" width="48%" alt="Choosing between Chrome, Visual Studio Code and Windows Character Map">
@@ -11,13 +11,13 @@ Share one live desktop app window between two Windows PCs on a private network. 
 
 ## Get started
 
-[Download Window Relay 0.12.0 for Windows x64](https://github.com/ezrasong/window-relay/releases/download/v0.12.0/WindowRelay-0.12.0-win-x64.zip) or [build the app](#build-and-test). Extract the entire ZIP on both PCs. Keep `WindowVideo.dll` beside `WindowRelay.exe` for hardware acceleration. Run the executable as a regular user. The self-contained build is unsigned and includes the .NET runtime.
+[Download Window Relay 0.13.0 for Windows x64](https://github.com/ezrasong/window-relay/releases/download/v0.13.0/WindowRelay-0.13.0-win-x64.zip) or [build the app](#build-and-test). Extract the entire ZIP on both PCs. Keep `WindowVideo.dll` beside `WindowRelay.exe` for hardware acceleration. Run the executable as a regular user. The self-contained build is unsigned and includes the .NET runtime.
 
-For hands-free startup, [remember the other PC](#reconnect-automatically) during the first pairing. You can also set up Wake-on-LAN if you want one PC to start the other.
+On the same home network, [pair the PCs](#pair-the-pcs) with the host address blank. Select [Remember this PC](#reconnect-automatically) on both sides for hands-free startup. You can also set up Wake-on-LAN if you want one PC to start the other.
 
 ### Wake the other PC automatically
 
-Install 0.12 on **both PCs**. For two-way power control, repeat these steps on each PC. Each side can send wake requests regardless of its Host, Join or Receive only setting.
+Install 0.13 on **both PCs**. For two-way power control, repeat these steps on each PC. Each side can send wake requests regardless of its Host, Join or Receive only setting.
 
 1. Use the same trusted wired subnet. Enable Wake-on-LAN in the firmware and **Wake on Magic Packet** in the Ethernet driver. Allow the adapter to wake Windows. Check the motherboard guide for the exact setting, such as [Power On By PCI-E on ASUS boards](https://www.asus.com/us/support/faq/1045950/).
 2. Open **Settings → Power sync**. Select the local wired adapter. Enter the MAC address displayed under **This PC’s Ethernet address** on the opposite PC.
@@ -128,7 +128,7 @@ New frames interrupt the correction. Up to two 128 KiB blocks plus headers can b
 ### Pair the PCs
 
 1. On the work PC, select **Host**, choose the wired network adapter under **This PC’s address**, then **Host session**. If Windows asks, allow access only on your trusted private network. The host listens on TCP port 47938 at the selected address. Never forward this port to the internet.
-2. On the second PC, select **Join**, enter the address shown on the host and choose **Join session**.
+2. On the second PC, select **Join**, leave **Host address** blank and choose **Join session**. If discovery fails or several hosts are waiting, enter the address shown on the intended host and try again.
 3. Compare the **Host PC** row on both displays, then compare the **Joining PC** row on both. If anything differs, choose **Decline**. If every group matches, choose whether to [remember this PC](#reconnect-automatically) before selecting **Codes match** on both PCs.
 
 ### Reconnect automatically
@@ -137,7 +137,11 @@ New frames interrupt the correction. Up to two 128 KiB blocks plus headers can b
 2. To restore Alt+Tab and remote control after startup, first enable the permissions you want on each PC [before pairing](#alttab-between-pcs). Then select **Remember sharing permissions** on each verification screen where you want those permissions restored. Otherwise they stay off on reconnect. Browser popups always start off.
 3. After you confirm the matching codes, Window Relay starts in the tray at future Windows sign-ins. Once both users are signed in and unlocked, the PCs connect in either startup order. Relay also retries after unlock, resume or an interrupted connection. It never signs in for you.
 
-Keep the host's private IPv4 address stable, for example with a DHCP reservation on the router. If the address changes, cancel reconnect on both PCs and pair again. **Cancel** or **Disconnect** stops automatic attempts on that PC until you choose **Reconnect** or restart the app. Choose **Forget** on each disconnected PC to remove the saved pairing. Automatic wake keeps its own sign-in setting. Sleep and shutdown permissions are separate and require manual pairing after changes.
+No DHCP reservation is needed on a shared Ethernet or Wi-Fi subnet with broadcasts enabled. The host follows its selected network adapter. The joining PC looks for the remembered host and saves its current address after both TLS identities match. Existing 0.12 pairings can reconnect after upgrading both PCs. If you replace the host adapter, cancel on both sides and pair again on the new adapter.
+
+Discovery uses UDP port 47940 while waiting to connect. The joining PC sends short queries on private IPv4 subnets. Discovery stops when the session connects. Allow Window Relay through Windows Firewall on your trusted private network only. Never forward the port. Guest networks, separate subnets or client isolation can prevent discovery. Relay also tries the last known address. If that address changed and discovery is blocked, cancel on both sides and pair using the current host address.
+
+**Cancel** or **Disconnect** stops automatic attempts on that PC until you choose **Reconnect** or restart the app. Choose **Forget** on each disconnected PC to remove the saved pairing. Automatic wake keeps its own sign-in setting. Sleep and shutdown permissions are separate and require manual pairing after changes.
 
 Manual pairing creates fresh TLS certificates. Automatic pairing checks both saved certificates and refuses changed identities. Pair again when they expire after three years. Windows protects the saved identity and permissions for the current user in `settings.pair` beside `settings.json`. Keep this file private.
 
