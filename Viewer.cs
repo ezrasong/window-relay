@@ -76,6 +76,14 @@ internal readonly record struct ActionData(ActionCode Code, int X = 0, int Y = 0
 internal sealed class Viewer : Form
 {
     public string AppName { get; }
+    internal (Edge Side, byte Height)? Arrival { get; init; }
+    bool fitted;
+    internal static Point Landing(Rectangle area, Size window, Edge edge, byte height)
+    {
+        int x = edge == Edge.Left ? area.Left : Math.Max(area.Left, area.Right - window.Width);
+        int y = area.Top + area.Height * height / 255 - SystemInformation.CaptionHeight / 2;
+        return new(x, Math.Clamp(y, area.Top, Math.Max(area.Top, area.Bottom - window.Height)));
+    }
     protected override bool ShowWithoutActivation => true;
     readonly Action<ActionData> send;
     readonly bool control, browser;
@@ -172,9 +180,19 @@ internal sealed class Viewer : Form
     }
     void Fit(Size size)
     {
+        if (fitted) return;
+        fitted = true;
+        if (WindowState != FormWindowState.Normal) return;
         var a = Screen.FromControl(this).WorkingArea;
+        if (Arrival is { } entry)
+        {
+            a = Screen.AllScreens.OrderBy(screen => entry.Side == Edge.Left ? screen.Bounds.Left : -screen.Bounds.Right)
+                .First().WorkingArea;
+            StartPosition = FormStartPosition.Manual;
+        }
         var scale = Math.Min(1, Math.Min(a.Width * .82 / size.Width, a.Height * .8 / size.Height));
         ClientSize = new Size((int)(size.Width * scale), (int)(size.Height * scale));
+        if (Arrival is { } landing) Location = Landing(a, Size, landing.Side, landing.Height);
     }
     Rectangle Viewport(Size size)
     {

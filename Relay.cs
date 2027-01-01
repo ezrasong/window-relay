@@ -110,9 +110,11 @@ internal sealed partial class Relay
                         rx = p.Id;
                         await AcceptWindow();
                         break;
+                    case Kind.Drop:
                     case Kind.Start:
                         if (p.Id == Guid.Empty) throw new InvalidDataException();
-                        var offer = Offer.Read(p.Data);
+                        bool dropped = p.Type == Kind.Drop;
+                        var offer = Offer.Read(dropped ? p.Data[1..] : p.Data);
                         if (Paused || selected != null || viewer != null || source != null || (receiveOnly && fullscreen()))
                         { await link.Send(Kind.End, p.Id); break; }
                         if (!Windows.Allowed(offer.App, denied))
@@ -123,7 +125,8 @@ internal sealed partial class Relay
                         }
                         rx = p.Id;
                         viewer = new Viewer(Windows.AppName(offer.App), offer.Control,
-                            a => { if (rx != Guid.Empty) _ = link.Send(Kind.Input, rx, a.Pack()); }, BrowserKeys.Supports(offer.App));
+                            a => { if (rx != Guid.Empty) _ = link.Send(Kind.Input, rx, a.Pack()); }, BrowserKeys.Supports(offer.App))
+                        { Arrival = dropped ? (edge, p.Data[0]) : null };
                         viewer.FormClosed += (_, _) => ReturnViewer();
                         viewer.Resize += (_, _) =>
                         {
@@ -250,25 +253,29 @@ internal sealed partial class Relay
         if (target == 0 || held || now - lastDrag > 300 ||
            !Windows.AtEdge(edge, Screen.FromPoint(p).Bounds, p) || foreground != target) return;
         if (viewerMove == target && viewer != null) { ReturnViewer(); return; }
-        if (viewer == null) Share(target, initial);
+        var bounds = Screen.FromPoint(p).Bounds;
+        byte height = (byte)Math.Clamp((p.Y - bounds.Top) * 255 / bounds.Height, 0, 255);
+        if (viewer == null) Share(target, initial, height);
     }
 
-    public void Share(nint w, Rectangle? restore = null)
+    public void Share(nint w, Rectangle? restore = null, byte? dropHeight = null)
     {
         if (Paused || receiveOnly || source != null || viewer != null || !link.Alive) return;
         var key = Windows.Identify(w, denied);
         if (key == null) { status("That window can’t be shared. Check the blocklist and exit fullscreen."); return; }
-        StartShare(key, restore, Guid.NewGuid());
+        StartShare(key, restore, Guid.NewGuid(), dropHeight);
     }
 
-    void StartShare(WindowKey key, Rectangle? restore, Guid id)
+    void StartShare(WindowKey key, Rectangle? restore, Guid id, byte? dropHeight = null)
     {
         source = key;
         original = restore ?? Windows.Bounds(key.Handle);
         tx = id;
         started = Environment.TickCount64;
         status("Waiting for the first frame…");
-        _ = link.Send(serving == Guid.Empty ? Kind.Start : Kind.Selected, id, new Offer(key.App, control).Pack());
+        var offer = new Offer(key.App, control).Pack();
+        if (dropHeight is byte y) _ = link.Send(Kind.Drop, id, [y, .. offer]);
+        else _ = link.Send(serving == Guid.Empty ? Kind.Start : Kind.Selected, id, offer);
     }
 
     void BeginCapture(WindowKey key, Guid id, int rate)

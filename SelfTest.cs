@@ -233,6 +233,10 @@ internal static class SelfTest
         var r = new Rectangle(-1920, -100, 1920, 1080);
         Check(Windows.Covers(r, r) && Windows.Covers(Rectangle.Inflate(r, 8, 8), r) &&
             !Windows.Covers(new Rectangle(-1900, 0, 800, 800), r), "Fullscreen and overscan on secondary display");
+        var area = new Rectangle(-1920, 30, 1920, 1020);
+        Check(Viewer.Landing(area, new Size(800, 600), Edge.Left, 0) == area.Location &&
+            Viewer.Landing(area, new Size(800, 600), Edge.Right, 255) == new Point(-800, 450),
+            "Edge placement accounts for negative coordinates and the taskbar");
         Check(Windows.AtEdge(Edge.Left, r, new Point(-1911, 100)) && !Windows.AtEdge(Edge.Right, r, new Point(-1911, 100))
             && !Windows.AtEdge(Edge.Left, r, new Point(-1911, -90)), "Edge bands exclude corners");
         Check(!Link.Local(IPAddress.Parse("1.1.1.1")) && Link.Local(IPAddress.Parse("192.168.0.2")), "Private IPv4 scope");
