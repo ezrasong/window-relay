@@ -2,7 +2,7 @@
 
 Share one live desktop app window between two Windows PCs on a private network. The app runs on its original PC, so open tabs, unsaved edits and terminals stay in place. The other PC gets a streamed view with optional mouse and keyboard control.
 
-**Windows x64 preview · 0.5** · Both PCs must stay awake. You can use [Mouse Without Borders](https://learn.microsoft.com/windows/powertoys/mouse-without-borders) to move your pointer between PCs. Window Relay pairs separately and never needs your PowerToys security key.
+**Windows x64 preview · 0.6** · Both PCs must stay awake. You can use [Mouse Without Borders](https://learn.microsoft.com/windows/powertoys/mouse-without-borders) to move your pointer between PCs. Window Relay pairs separately and never needs your PowerToys security key.
 
 <p>
   <img src="docs/choose.png" width="48%" alt="Choosing between Chrome, Visual Studio Code and Windows Character Map">
@@ -11,7 +11,7 @@ Share one live desktop app window between two Windows PCs on a private network. 
 
 ## Get started
 
-[Download Window Relay 0.5.0 for Windows x64](https://github.com/ezrasong/window-relay/releases/download/v0.5.0/WindowRelay-0.5.0-win-x64.zip) or [build the app](#build-and-test). Extract the entire ZIP on both PCs. Keep `WindowVideo.dll` beside `WindowRelay.exe` for hardware acceleration. Run the executable as a regular user. The self-contained build is unsigned and includes the .NET runtime. Update both PCs together because 0.5 uses a new pairing protocol.
+[Download Window Relay 0.6.0 for Windows x64](https://github.com/ezrasong/window-relay/releases/download/v0.6.0/WindowRelay-0.6.0-win-x64.zip) or [build the app](#build-and-test). Extract the entire ZIP on both PCs. Keep `WindowVideo.dll` beside `WindowRelay.exe` for hardware acceleration. Run the executable as a regular user. The self-contained build is unsigned and includes the .NET runtime. **Install 0.6 on both PCs.** Older versions cannot read the new display scaling information.
 
 ### Choose what to share
 
@@ -25,7 +25,24 @@ Share one live desktop app window between two Windows PCs on a private network. 
 2. On the main PC, block sensitive apps in **Settings** before pairing. **This grants the paired PC access to any eligible window, including windows you open later.** Enable **Allow remote control** only if you trust that PC to click and type in those apps.
 3. Pair the PCs and leave the apps you want to reach visible on the main PC. On the gaming PC, press **Alt+Tab** as usual and choose a **Remote** entry alongside your local apps. No individual setup is needed for Discord, Helium or other eligible apps.
 
-The main PC refreshes the list about every 2.5 seconds. Up to 24 remote windows get minimized entries in the Windows task switcher and taskbar. The list uses executable names and numbers duplicate windows. It does not send document titles or live thumbnails. Windows handles Alt+Tab itself. Only the selected remote entry streams. Returning to another app stops that stream and releases the decoder. The original stays in place on the main PC. Closing the outer viewer returns it to the switcher.
+The main PC refreshes the list about every 2.5 seconds. Up to 24 remote windows get minimized entries in the Windows task switcher and taskbar. The list uses app names and numbers duplicate windows. It does not send document titles or live thumbnails. Windows handles Alt+Tab itself. Only the selected remote entry streams. Returning to another app stops that stream and releases the decoder. The original stays in place on the main PC. Press Alt+F4 in the viewer to return it to the switcher.
+
+### See the same window on both PCs
+
+The viewer shows the original app's title bar, tabs, theme and sidebars. Opening a tab from either PC updates that same Helium window. In Discord you see the current server, channel and draft from the main PC. Both PCs control the same session. Separate local apps and profiles stay independent.
+
+Window Relay reads the [Windows DPI of each window](https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-getdpiforwindow). A 1250 × 750 window at 125% opens at 1000 × 600 on a 100% display. Moving the viewer between monitors follows their Windows scale settings. If the window would extend beyond the work area, Relay scales it down to keep all four edges visible. The active stream sends the source dimensions and DPI when capture starts or changes size.
+
+The picture is still video. Compression, the 1920 × 1200 stream limit and scaling up on a higher-density screen can soften text. Legacy apps that report a fixed DPI may appear at a different size.
+
+| Viewer control | Result |
+| --- | --- |
+| Hold Alt and drag inside the window | Move the viewer without dragging a tab |
+| Drag an edge or corner | Resize the viewer |
+| F10 | Show or hide Window Relay's own title bar and controls |
+| Alt+F4 | Return the window while leaving the app open |
+
+**The close button in the streamed app can close the real app.** Use Alt+F4 while the viewer has focus or choose **Return window** on either dashboard.
 
 **Pause sharing** in the tray to remove remote entries temporarily. **Disconnect** to revoke access. Both Alt+Tab and input permission reset after disconnect. Fullscreen detection can decline a selection until the game has actually lost focus. No game or anti-cheat compatibility has been verified.
 
@@ -81,9 +98,9 @@ To share by dragging, move the title bar to your configured drop edge. **Release
 
 A dragged viewer appears at the facing edge near the drop height. It opens without taking keyboard focus. Click inside to interact if remote control is enabled. Once the viewer confirms the first frame, the sender moves a restored original almost entirely off the desktop. To leave it in place, turn off **Move the original aside** before pairing.
 
-Resizing an interactive viewer lets a parked, resizable app lay out its content again after you finish resizing, up to 1920 × 1200. Returning it restores the original position and size. Other windows, including Alt+Tab entries, scale the picture and keep their source size. Pointer motion is limited to 120 updates per second while interacting. This is separate from the video frame rate.
+Resizing an interactive viewer lets a parked, resizable app lay out its content again after you finish resizing. Relay converts the new size back to source pixels, up to 3840 × 2400. Returning the window restores its original position and size. Other windows, including Alt+Tab entries, scale the picture and keep their source size. Pointer motion is limited to 120 updates per second while interacting. This is separate from the video frame rate.
 
-To return the window, choose **Return window** on either PC or close the viewer using its **outer** title bar. With drag detection enabled you can also drag the outer title bar to the drop edge. Clicking a close button inside the streamed picture can close the real app.
+With drag detection enabled you can also press F10 and drag the viewer's outer title bar to the drop edge to return it.
 
 ### Keyboard and recovery
 
