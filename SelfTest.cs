@@ -26,6 +26,7 @@ internal static class SelfTest
                 TestWakeLan();
                 TestShutdownSignal();
                 await TestPowerSync();
+                await TestRememberedPC();
                 await Tests();
                 if (fixtures) await AppTests.Run(report, Path.GetDirectoryName(Path.GetFullPath(resultPath))!);
                 using var form = new Dashboard(true) { StartPosition = FormStartPosition.Manual, Location = new Point(-20000, -20000), ShowInTaskbar = false };
@@ -80,6 +81,53 @@ internal static class SelfTest
         var sender = new IPEndPoint(IPAddress.Any, 0);
         Check(receiver.Receive(ref sender).SequenceEqual(WakeLan.Packet(mac)) && sender.Address.Equals(route.Local),
             "Wake sends one complete datagram from the selected adapter on loopback");
+    }
+    static async Task TestRememberedPC()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        int prompts = 0;
+        Task<bool> Approve(string _) { prompts++; return Task.FromResult(true); }
+        async Task<(Link Host, Link Join)> Pair(DeviceTrust? host = null, DeviceTrust? join = null, bool both = true)
+        {
+            var probe = new TcpListener(IPAddress.Loopback, 0);
+            probe.Start();
+            int port = ((IPEndPoint)probe.LocalEndpoint).Port;
+            probe.Stop();
+            var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var a = Link.Pair(true, IPAddress.Loopback, Approve, timeout.Token, ready, port, remember: () => true, trusted: host);
+            await ready.Task.WaitAsync(timeout.Token);
+            var b = Link.Pair(false, IPAddress.Loopback, Approve, timeout.Token, null, port, remember: () => both, trusted: join);
+            await Task.WhenAll(a, b);
+            return (a.Result, b.Result);
+        }
+        var first = await Pair();
+        using var host = first.Host;
+        using var join = first.Join;
+        Check(prompts == 2 && host.Approved != null && join.Approved != null, "Remembering a PC requires both approvals");
+        var profile = new RememberedPC(host.Approved!, true, "192.168.1.10", false, true, true);
+        var saved = profile.Protect();
+        var restored = RememberedPC.Open(saved);
+        Check(restored.AltTab && restored.Control && restored.Hosting && restored.Address == profile.Address,
+            "Remembered identity and selected access survive protected storage");
+        var corrupt = Convert.FromBase64String(saved);
+        corrupt[^1] ^= 1;
+        try { RememberedPC.Open(Convert.ToBase64String(corrupt)); throw new Exception("Corrupt trust accepted"); }
+        catch (System.Security.Cryptography.CryptographicException) { Check(true, "Reject damaged saved trust"); }
+        var resumed = await Pair(restored.Trust, join.Approved);
+        using var a = resumed.Host;
+        using var b = resumed.Join;
+        await b.Send(Kind.Ping, Guid.Empty);
+        Check((await a.Read()).Type == Kind.Ping && prompts == 2 && a.PowerKey == null && b.PowerKey == null,
+            "Mutual TLS reconnects without a prompt and leaves power pairing untouched");
+        try
+        {
+            await Pair(restored.Trust with { PeerHash = new byte[32] }, join.Approved);
+            throw new Exception("Wrong certificate was accepted");
+        }
+        catch (Exception e) when (e is System.Security.Authentication.AuthenticationException or IOException)
+        { Check(prompts == 2, "Automatic reconnect rejects a changed identity without a manual fallback"); }
+        try { await Pair(both: false); throw new Exception("One-sided trust accepted"); }
+        catch (IOException e) when (e.Message.Contains("Remember")) { Check(true, "One-sided opt-in cannot save trust"); }
     }
     static void TestShutdownSignal()
     {

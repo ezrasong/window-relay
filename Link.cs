@@ -51,14 +51,16 @@ internal sealed class Link : IDisposable
     public bool Alive => !stop.IsCancellationRequested;
     public string PeerAddress => ((IPEndPoint)socket.Client.RemoteEndPoint!).Address.ToString();
     internal byte[]? PowerKey { get; private set; }
+    internal DeviceTrust? Approved { get; private set; }
 
-    // Each end authenticates the new, short-lived certificate in person before
-    // exchanging application data. Never trust an IP address on its own.
-    Link(TcpClient client)
+    // On first contact both users verify the displayed fingerprints. An
+    // automatic session must match both previously approved TLS identities.
+    Link(TcpClient client, DeviceTrust? trusted)
     {
         socket = client;
         client.NoDelay = true;
-        tls = new SslStream(client.GetStream(), false, (_, cert, _, _) => cert is not null);
+        tls = new SslStream(client.GetStream(), false, (_, cert, _, _) =>
+            cert != null && (trusted == null || trusted.Matches(cert)));
     }
     public static bool Local(IPAddress address)
     {
@@ -71,14 +73,20 @@ internal sealed class Link : IDisposable
         .ThenByDescending(n => n.NetworkInterfaceType == NetworkInterfaceType.Ethernet)
         .SelectMany(n => n.GetIPProperties().UnicastAddresses).Select(x => x.Address).Where(Local).Distinct().ToArray();
 
-    public static async Task<Link> Pair(bool host, IPAddress ip, Func<string, Task<bool>> confirm, CancellationToken ct,
-        TaskCompletionSource? ready = null, int port = Port, PowerPeer? power = null)
+    static X509Certificate2 NewIdentity()
     {
-        if (!Local(ip)) throw new ArgumentException("Use a private IPv4 address.");
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var req = new CertificateRequest("CN=WindowRelay", key, HashAlgorithmName.SHA256);
-        using var tmp = req.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddHours(24));
-        using var cert = new X509Certificate2(tmp.Export(X509ContentType.Pfx));
+        using var tmp = req.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddYears(3));
+        return new X509Certificate2(tmp.Export(X509ContentType.Pfx), (string?)null, X509KeyStorageFlags.Exportable);
+    }
+
+    public static async Task<Link> Pair(bool host, IPAddress ip, Func<string, Task<bool>> confirm, CancellationToken ct,
+        TaskCompletionSource? ready = null, int port = Port, PowerPeer? power = null,
+        Func<bool>? remember = null, DeviceTrust? trusted = null)
+    {
+        if (!Local(ip)) throw new ArgumentException("Use a private IPv4 address.");
+        using var cert = trusted?.Certificate() ?? NewIdentity();
         TcpClient client;
         if (host)
         {
@@ -94,7 +102,7 @@ internal sealed class Link : IDisposable
         }
         if (client.Client.RemoteEndPoint is not IPEndPoint remote || !Local(remote.Address))
         { client.Dispose(); throw new IOException("Only private IPv4 peers are accepted."); }
-        var link = new Link(client);
+        var link = new Link(client, trusted);
         try
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -117,13 +125,31 @@ internal sealed class Link : IDisposable
                 }, timeout.Token);
             var peer = link.tls.RemoteCertificate ?? throw new AuthenticationException("No peer certificate.");
             if (!link.tls.IsMutuallyAuthenticated) throw new AuthenticationException("Two certificates required.");
+            byte[] hello = new byte[4];
+            if (trusted != null)
+            {
+                if (!trusted.Matches(peer)) throw new AuthenticationException("Unexpected PC identity.");
+                await link.tls.WriteAsync("WA12"u8.ToArray(), timeout.Token);
+                await link.tls.ReadExactlyAsync(hello, timeout.Token);
+                if (!hello.AsSpan().SequenceEqual("WA12"u8)) throw new AuthenticationException("Both PCs must reconnect.");
+                return link;
+            }
             static string Print(X509Certificate c) => Convert.ToHexString(c.GetCertHash(HashAlgorithmName.SHA256).AsSpan(0, 12));
             string pair = host ? Print(cert) + "\n" + Print(peer) : Print(peer) + "\n" + Print(cert);
             timeout.CancelAfter(TimeSpan.FromMinutes(2));
             if (!await confirm(pair).WaitAsync(timeout.Token)) throw new OperationCanceledException("Pairing declined.");
-            await link.tls.WriteAsync(PowerPeer.Hello(power?.Actions ?? PowerAction.None), timeout.Token);
-            byte[] hello = new byte[4];
+            bool enroll = remember?.Invoke() == true;
+            var permissions = PowerPeer.Hello(power?.Actions ?? PowerAction.None);
+            await link.tls.WriteAsync(enroll ? "WT12"u8.ToArray() : permissions, timeout.Token);
             await link.tls.ReadExactlyAsync(hello, timeout.Token);
+            bool remoteEnroll = hello.AsSpan().SequenceEqual("WT12"u8);
+            if (enroll != remoteEnroll) throw new IOException("Select Remember this PC on both PCs or neither, then pair again.");
+            if (enroll)
+            {
+                link.Approved = new DeviceTrust(cert.Export(X509ContentType.Pfx), peer.GetCertHash(HashAlgorithmName.SHA256));
+                await link.tls.WriteAsync(permissions, timeout.Token);
+                await link.tls.ReadExactlyAsync(hello, timeout.Token);
+            }
             var remoteActions = PowerPeer.ParseHello(hello);
             if (power != null && remoteActions != PowerAction.None && remoteActions == power.Actions)
             {
