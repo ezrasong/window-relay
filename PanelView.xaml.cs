@@ -52,6 +52,7 @@ public partial class PanelView : Ui.UserControl
     public PanelView()
     {
         InitializeComponent();
+        WirePages();
         Theme(IsDark);
         Primary.Click += (_, _) => Next?.Invoke();
         Secondary.Click += (_, _) => Cancel?.Invoke();
@@ -231,6 +232,7 @@ public partial class PanelView : Ui.UserControl
         Show(Connected, step == ScreenStep.Choose);
         Show(Live, step is ScreenStep.Receive or ScreenStep.Share or ScreenStep.View);
         bool active = step is ScreenStep.Choose or ScreenStep.Receive or ScreenStep.Share or ScreenStep.View;
+        DisplayPages(active);
         bool busy = step is ScreenStep.Pairing or ScreenStep.Waiting;
         Show(Route, busy || Live.Visibility == W.Visibility.Visible);
         if (Route.Visibility == W.Visibility.Visible)

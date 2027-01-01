@@ -209,6 +209,25 @@
                     </Border>
                     <TextBlock x:Name="Permission" Margin="0,18,0,0"/>
                 </StackPanel>
+                <Border x:Name="PageInbox" Style="{StaticResource Group}" Visibility="Collapsed" Margin="0,0,0,14" Padding="14,10">
+                    <DockPanel>
+                        <Button x:Name="ClearLink" DockPanel.Dock="Right" Content="&#xE711;" FontFamily="Segoe MDL2 Assets" Style="{StaticResource Quiet}" AutomationProperties.Name="Dismiss received link" ToolTip="Dismiss link"/>
+                        <Button x:Name="CopyLink" DockPanel.Dock="Right" Content="Copy link" VerticalAlignment="Center" Margin="10,0,2,0"/>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock x:Name="PageTitle" Foreground="{DynamicResource Accent}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Cursor="Hand" FontWeight="SemiBold" Padding="0,3"/>
+                            <TextBlock x:Name="PageHelp" Style="{StaticResource Note}"/>
+                        </StackPanel>
+                    </DockPanel>
+                </Border>
+                <Border x:Name="PageDrop" Style="{StaticResource Group}" AllowDrop="True" Visibility="Collapsed" Margin="0,0,0,14" Padding="14,10">
+                    <DockPanel>
+                        <Button x:Name="PasteSend" DockPanel.Dock="Right" Content="Paste and send" AutomationProperties.Name="Paste and send a web address" Margin="10,0,0,0" VerticalAlignment="Center"/>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Text="Send a browser link" FontWeight="SemiBold"/>
+                            <TextBlock x:Name="PageNote" Style="{StaticResource Note}" AutomationProperties.LiveSetting="Polite"/>
+                        </StackPanel>
+                    </DockPanel>
+                </Border>
                 <StackPanel x:Name="Connected" Visibility="Collapsed">
                     <DockPanel Margin="0,0,0,8">
                         <Button DockPanel.Dock="Right" x:Name="Refresh" Style="{StaticResource Quiet}" Margin="0,0,-8,0" AutomationProperties.Name="Refresh window list">

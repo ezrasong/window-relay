@@ -161,6 +161,19 @@ internal static class SelfTest
               "Verification codes and controls fit the compact layout");
         panel.RemoteIp = "192.168.1.25";
         panel.Present(ScreenStep.Choose);
+        PageLink? sent = null;
+        panel.SendPage = p => { sent = p; return true; };
+        panel.SendAddress("file:///private");
+        Check(sent == null, "Link drop ignores local file addresses");
+        panel.SendAddress("https://example.com/path");
+        Check(sent?.Host == "example.com", "Link drop sends one web address");
+        panel.ReceivePage(sent);
+        Check(panel.PageTitle.Text == sent?.Address, "Received link is available for browser drag");
+        panel.DisplayPages(false);
+        Check(panel.PageTitle.Text == "" && panel.PageInbox.Visibility == System.Windows.Visibility.Collapsed,
+            "Ending the session clears the received address");
+        panel.DisplayPages(true);
+        panel.PageNote.Text = "Drop a web address here to send it.";
         panel.UpdateChoices([]);
         Check(!panel.Primary.IsEnabled && panel.Empty.Visibility == System.Windows.Visibility.Visible, "No eligible windows state");
         Check(panel.Empty.Text.Contains("Blocked apps"), "Empty picker points to blocklist");

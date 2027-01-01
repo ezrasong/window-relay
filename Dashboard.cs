@@ -57,6 +57,7 @@ internal sealed class Dashboard : Form
         View.OpenSettings += () => View.Present(ScreenStep.Options);
         View.PickAddress += () => Networks(true);
         View.Reload += Scan;
+        View.SendPage = page => relay?.SendPage(page) == true;
         tray.Text = "Window Relay";
         tray.Icon = Icon;
         var menu = tray.ContextMenuStrip = new ContextMenuStrip();
@@ -240,6 +241,7 @@ internal sealed class Dashboard : Form
         if (relay.Paused)
         {
             View.Present(ScreenStep.Receive);
+            View.DisplayPages(false);
             View.Heading.Text = "Sharing paused";
             View.Hint.Text = "This PC won’t send or receive windows.";
             View.Route.Visibility = System.Windows.Visibility.Collapsed;
@@ -301,6 +303,7 @@ internal sealed class Dashboard : Form
             var blocked = Blocked();
             relay = new Relay(this, link, View.Side, blocked, View.AllowInput, View.Park.IsChecked == true, UpdateState, View.Only,
                 frameRate: View.FrameRate, enumerate: () => Available(blocked, false).Select(row => row.Key));
+            relay.PageReceived += View.ReceivePage;
             if (View.Switcher.IsChecked == true)
             {
                 if (View.Only) relay.ShowRemoteWindows(true);
