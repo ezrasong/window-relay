@@ -100,7 +100,72 @@ internal static class AppTests
             finally { if (!p.HasExited) p.CloseMainWindow(); }
         }
         await TestCharacterMap(log);
+        await TestHelium(log, baseDir);
         if (log.Any(x => x.StartsWith("FAIL"))) throw new Exception("Fixture tests failed.");
+    }
+
+    static async Task TestHelium(List<string> log, string baseDir)
+    {
+        var exe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+            @"imput\Helium\Application\chrome.exe");
+        if (!File.Exists(exe)) { log.Add("SKIP  Helium is not installed in Program Files"); return; }
+        var dir = Directory.CreateDirectory(Path.Combine(baseDir, "fixture-" + Guid.NewGuid().ToString("N"))).FullName;
+        var first = Path.Combine(dir, "first.html");
+        var second = Path.Combine(dir, "second.html");
+        File.WriteAllText(first, "<title>Relay first</title><body>First page");
+        File.WriteAllText(second, "<title>Relay second</title><body>Second page");
+        var info = new ProcessStartInfo(exe) { UseShellExecute = false };
+        foreach (var arg in new[] { "--no-first-run", "--no-default-browser-check", "--disable-background-networking",
+            "--user-data-dir=" + Path.Combine(dir, "profile"), "--window-size=800,600", new Uri(first).AbsoluteUri })
+            info.ArgumentList.Add(arg);
+        using var app = Process.Start(info)!;
+        async Task Expect(string title, bool match = true)
+        {
+            for (int i = 0; i < 90; i++)
+            {
+                await Task.Delay(50);
+                app.Refresh();
+                if (app.HasExited) break;
+                if (app.MainWindowTitle.Length > 0 && app.MainWindowTitle.Contains(title) == match) return;
+            }
+            throw new Exception("Helium did not complete navigation to " + title);
+        }
+        try
+        {
+            await Expect("Relay first");
+            var key = Windows.Identify(app.MainWindowHandle, []);
+            if (key == null || key.Pid != app.Id) throw new Exception("Unexpected browser fixture.");
+            var bounds = Windows.Bounds(key.Handle);
+            Windows.Move(key.Handle, new(SystemInformation.VirtualScreen.Right - 2, bounds.Top));
+            try
+            {
+                void Deliver(ActionData action)
+                {
+                    if (!ActionData.Read(action.Pack()).Deliver(key)) throw new Exception("Browser command rejected.");
+                }
+                void Press(Keys keys) => Deliver(new(ActionCode.Browser, Value: (int)BrowserKeys.Map(keys)));
+                await Task.Delay(300);
+                if (new ActionData(ActionCode.Browser, Value: 34014).Deliver(key)) throw new Exception("Raw menu ID accepted.");
+                Press(Keys.Control | Keys.T);
+                await Expect("Relay first", false);
+                Press(Keys.Control | Keys.Shift | Keys.Tab);
+                await Expect("Relay first");
+                log.Add("PASS  Helium opens and switches tabs while parked");
+                Press(Keys.Control | Keys.L);
+                foreach (char c in new Uri(second).AbsoluteUri) Deliver(new(ActionCode.Text, Value: c));
+                Deliver(new(ActionCode.Key, Value: (int)Keys.Enter));
+                await Expect("Relay second");
+                Press(Keys.Alt | Keys.Left);
+                await Expect("Relay first");
+                Press(Keys.Alt | Keys.Right);
+                await Expect("Relay second");
+                Press(Keys.Control | Keys.W);
+                await Expect("Relay second", false);
+                log.Add("PASS  Helium address entry, history and close tab");
+            }
+            finally { if (Windows.Same(key)) Windows.Move(key.Handle, bounds.Location); }
+        }
+        finally { if (!app.HasExited) app.CloseMainWindow(); }
     }
 
     static async Task TestCharacterMap(List<string> log)

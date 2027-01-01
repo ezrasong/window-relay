@@ -123,7 +123,7 @@ internal sealed partial class Relay
                         }
                         rx = p.Id;
                         viewer = new Viewer(Windows.AppName(offer.App), offer.Control,
-                            a => { if (rx != Guid.Empty) _ = link.Send(Kind.Input, rx, a.Pack()); });
+                            a => { if (rx != Guid.Empty) _ = link.Send(Kind.Input, rx, a.Pack()); }, BrowserKeys.Supports(offer.App));
                         viewer.FormClosed += (_, _) => ReturnViewer();
                         viewer.Resize += (_, _) =>
                         {

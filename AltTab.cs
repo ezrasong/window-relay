@@ -85,7 +85,7 @@ internal sealed partial class Relay
             {
                 if (selection == token && firstFrame && rx != Guid.Empty)
                     _ = link.Send(Kind.Input, rx, a.Pack());
-            });
+            }, BrowserKeys.Supports(row.Offer.App));
             slots.Add(token, (window, row.Offer));
             window.Text = "Remote · " + window.Text;
             window.ShowMinimized();

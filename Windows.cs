@@ -121,6 +121,12 @@ internal static class Windows
         { return null; }
     }
 
+    internal static bool BrowserFrame(nint w)
+    {
+        var name = new StringBuilder(64);
+        return GetClassName(w, name, name.Capacity) > 0 && name.ToString() == "Chrome_WidgetWin_1";
+    }
+
     static bool AppWindow(nint w)
     {
         if (!IsWindowVisible(w) || IsIconic(w) || GetAncestor(w, 2) != w || GetWindow(w, 4) != 0 ||

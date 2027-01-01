@@ -294,6 +294,14 @@ internal static class SelfTest
         var both = catalog.Refresh([one, two], false);
         Check(both.Length == 2 && both[0].Token != both[1].Token && !both[0].Offer.Control,
             "Multiple windows of the same app have separate view-only entries");
+        Check(BrowserKeys.Map(Keys.Control | Keys.L) == BrowserAction.Address &&
+            BrowserKeys.Map(Keys.Control | Keys.D9) == BrowserAction.LastTab &&
+            BrowserKeys.Map(Keys.Control | Keys.Shift | Keys.Tab) == BrowserAction.Previous,
+            "Address and tab shortcuts map to browser actions");
+        Check(BrowserKeys.Map(Keys.Alt | Keys.Tab) == BrowserAction.None &&
+            BrowserKeys.Map(Keys.Alt | Keys.F4) == BrowserAction.None &&
+            BrowserKeys.MenuCommand((BrowserAction)34014) == 0 && !BrowserKeys.Supports("code"),
+            "System shortcuts stay local and raw commands are rejected");
         var input = new ActionData(ActionCode.LeftDown, 12542, 5791);
         await right.Send(Kind.Input, id, input.Pack());
         var p = await left.Read();

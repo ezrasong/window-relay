@@ -4,7 +4,7 @@ using System.Drawing.Drawing2D;
 
 namespace WindowRelay;
 
-internal enum ActionCode { Move = 1, LeftDown, LeftUp, RightDown, RightUp, Wheel, Text, Key }
+internal enum ActionCode { Move = 1, LeftDown, LeftUp, RightDown, RightUp, Wheel, Text, Key, Browser, MiddleDown, MiddleUp }
 
 internal readonly record struct ActionData(ActionCode Code, int X = 0, int Y = 0, int Value = 0)
 {
@@ -29,6 +29,18 @@ internal readonly record struct ActionData(ActionCode Code, int X = 0, int Y = 0
     {
         if (!Windows.Eligible(key)) return false;
         nint w = key.Handle;
+        if (Code == ActionCode.Browser)
+        {
+            if (!BrowserKeys.Supports(key.App) || !Windows.BrowserFrame(w)) return false;
+            var action = (BrowserAction)Value;
+            int command = BrowserKeys.MenuCommand(action);
+            if (command != 0) return PostMessage(w, 0x111, command, 0);
+            int appCommand = action switch
+            {
+                BrowserAction.Back => 1, BrowserAction.Forward => 2, BrowserAction.Reload => 3, _ => 0
+            };
+            return appCommand != 0 && PostMessage(w, 0x319, w, appCommand << 16);
+        }
         if (Code == ActionCode.Text)
             return Value is >= 32 and <= 65535 && PostMessage(w, 0x102, Value, 1);
         if (Code == ActionCode.Key)
@@ -53,6 +65,8 @@ internal readonly record struct ActionData(ActionCode Code, int X = 0, int Y = 0
             ActionCode.LeftUp => PostMessage(w, 0x202, 0, point),
             ActionCode.RightDown => PostMessage(w, 0x204, 2, point),
             ActionCode.RightUp => PostMessage(w, 0x205, 0, point),
+            ActionCode.MiddleDown => PostMessage(w, 0x207, 16, point),
+            ActionCode.MiddleUp => PostMessage(w, 0x208, 0, point),
             ActionCode.Wheel => PostMessage(w, 0x20A, Math.Clamp(Value, -960, 960) << 16, (sx & 65535) | (sy << 16)),
             _ => false
         };
@@ -64,7 +78,7 @@ internal sealed class Viewer : Form
     public string AppName { get; }
     protected override bool ShowWithoutActivation => true;
     readonly Action<ActionData> send;
-    readonly bool control;
+    readonly bool control, browser;
     Image? image;
     nint decoder;
     Size videoSize;
@@ -97,9 +111,9 @@ internal sealed class Viewer : Form
     long lastMove;
     Rectangle viewport;
     bool held;
-    public Viewer(string app, bool control, Action<ActionData> send)
+    public Viewer(string app, bool control, Action<ActionData> send, bool browser = false)
     {
-        this.send = send; this.control = control;
+        this.send = send; this.control = control; this.browser = browser;
         AppName = app;
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? SystemIcons.Application;
         Text = app + (control ? " (interactive)" : " (view only)") + " — Window Relay";
@@ -188,18 +202,42 @@ internal sealed class Viewer : Form
         lastMove = Environment.TickCount64;
         Pointer(ActionCode.Move, e.Location, held ? 1 : 0);
     }
+    internal bool Shortcut(Keys keys)
+    {
+        if (!control || !browser || !ContainsFocus || viewport.IsEmpty) return false;
+        var action = BrowserKeys.Map(keys);
+        if (action == BrowserAction.None) return false;
+        send(new(ActionCode.Browser, Value: (int)action));
+        return true;
+    }
+
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData) =>
+        Shortcut(keyData) || base.ProcessCmdKey(ref msg, keyData);
+
     protected override void OnMouseDown(MouseEventArgs e)
     {
         if (!viewport.Contains(e.Location)) return;
         if (e.Button == MouseButtons.Left) { held = true; Pointer(ActionCode.LeftDown, e.Location); }
         if (e.Button == MouseButtons.Right) Pointer(ActionCode.RightDown, e.Location);
+        if (e.Button == MouseButtons.Middle) Pointer(ActionCode.MiddleDown, e.Location);
+        if (e.Button == MouseButtons.XButton1) Shortcut(Keys.BrowserBack);
+        if (e.Button == MouseButtons.XButton2) Shortcut(Keys.BrowserForward);
     }
     protected override void OnMouseUp(MouseEventArgs e)
     {
         if (e.Button == MouseButtons.Left) { Pointer(ActionCode.LeftUp, e.Location); held = false; }
         if (e.Button == MouseButtons.Right) Pointer(ActionCode.RightUp, e.Location);
+        if (e.Button == MouseButtons.Middle) Pointer(ActionCode.MiddleUp, e.Location);
     }
-    protected override void OnMouseWheel(MouseEventArgs e) => Pointer(ActionCode.Wheel, e.Location, e.Delta);
+    protected override void OnMouseWheel(MouseEventArgs e)
+    {
+        if (ModifierKeys == Keys.Control && browser)
+        {
+            Shortcut(Keys.Control | (e.Delta > 0 ? Keys.Add : Keys.Subtract));
+            return;
+        }
+        Pointer(ActionCode.Wheel, e.Location, e.Delta);
+    }
     protected override bool IsInputKey(Keys k) => ActionData.Navigation((int)(k & Keys.KeyCode)) || base.IsInputKey(k);
     protected override void OnKeyDown(KeyEventArgs e)
     {
