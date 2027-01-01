@@ -10,7 +10,11 @@ internal static class Video
     const string Library = "WindowVideo.dll";
     const DllImportSearchPath Search = DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32;
     public static readonly bool Installed = File.Exists(Path.Combine(AppContext.BaseDirectory, Library));
-    public static bool Supported(Size size) => size.Width is >= 160 and <= 1920 && size.Height is >= 96 and <= 1200;
+    internal const int MaxWidth = 3840, MaxHeight = 2160;
+    internal const int MaxPacketBytes = 8 * 1024 * 1024;
+    internal static bool Fits(int width, int height) =>
+        width is > 0 and <= MaxWidth && height is > 0 and <= MaxHeight;
+    public static bool Supported(Size size) => size.Width >= 160 && size.Height >= 96 && Fits(size.Width, size.Height);
     public static int Rate(int fps) => fps is 30 or 60 or 120 or 144 or 240 ? fps : 60;
 
     [DllImport(Library), DefaultDllImportSearchPaths(Search)]

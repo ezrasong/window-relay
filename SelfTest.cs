@@ -225,6 +225,14 @@ internal static class SelfTest
         }
         try { Video.ReadSize([1, 255, 255, 1, 0, 0, 0, 0, 1, 5]); throw new Exception("Accepted invalid dimensions"); }
         catch (InvalidDataException) { Check(true, "Rejected invalid hardware video dimensions"); }
+        Check(Video.ReadSize([1, 112, 13, 160, 5, 0, 0, 0, 1, 5]) == new Size(3440, 1440) &&
+            Video.Supported(new(3840, 2160)) && !Video.Supported(new(3842, 2160)) && !Video.Supported(new(3840, 2162)),
+            "Hardware video accepts ultrawide and UHD but bounds both dimensions");
+        static byte[] JpegHeader(int w, int h) =>
+            [255, 216, 255, 192, 0, 8, 8, (byte)(h >> 8), (byte)h, (byte)(w >> 8), (byte)w, 0];
+        Check(Viewer.ValidFrame(JpegHeader(3440, 1440)) && Viewer.ValidFrame(JpegHeader(3840, 2160)) &&
+            !Viewer.ValidFrame(JpegHeader(3841, 2160)) && !Viewer.ValidFrame(JpegHeader(3440, 2161)),
+            "JPEG headers enforce the same resolution limits before decode");
         Check(Windows.Allowed("chrome", []) && Windows.Allowed("code", []), "Chrome and VS Code allowed");
         Check(!Windows.Allowed("chrome", ["CHROME.Exe"]) && !Windows.Allowed("code", ["code"]), "Block list takes precedence");
         Check(!Windows.Allowed("valorant", []) && !Windows.Allowed("cs2", []) && !Windows.Allowed("r5apex", []) &&

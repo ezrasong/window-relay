@@ -194,8 +194,8 @@ internal sealed partial class Viewer : Form
             if (rest[1] == 0xc0)
             {
                 return size >= 8 && rest[4] == 8 &&
-                    BinaryPrimitives.ReadUInt16BigEndian(rest[5..]) is > 0 and <= 1200 &&
-                    BinaryPrimitives.ReadUInt16BigEndian(rest[7..]) is > 0 and <= 1920;
+                    Video.Fits(BinaryPrimitives.ReadUInt16BigEndian(rest[7..]),
+                        BinaryPrimitives.ReadUInt16BigEndian(rest[5..]));
             }
             if (rest[1] is not (0xe0 or 0xdb or 0xc4 or 0xfe)) return false;
             rest = rest[(size + 2)..];
@@ -219,7 +219,7 @@ internal sealed partial class Viewer : Form
         if (!ValidFrame(data)) throw new InvalidDataException("Invalid JPEG frame.");
         using var ms = new MemoryStream(data, false);
         using var decoded = Image.FromStream(ms, false, true);
-        if (decoded.Width > 1920 || decoded.Height > 1200) throw new InvalidDataException("Frame too large.");
+        if (!Video.Fits(decoded.Width, decoded.Height)) throw new InvalidDataException("Frame too large.");
         var old = image;
         image = new Bitmap(decoded);
         if (old == null && videoSize.IsEmpty) Fit(image.Size);
