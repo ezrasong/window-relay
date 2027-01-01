@@ -105,6 +105,21 @@ internal static class SelfTest
         receiver.Send(route with { Mac = b.Local }, sender.LocalPort);
         await left.Task.WaitAsync(TimeSpan.FromSeconds(2));
         Check(count == 1, "Bidirectional sleep requests over UDP deliver repeated copies only once");
+        foreach (var remote in new SleepPeer?[] { null, new(b.Local, "02-00-00-00-00-01") })
+        {
+            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+            var probe = new TcpListener(IPAddress.Loopback, 0);
+            probe.Start();
+            int port = ((IPEndPoint)probe.LocalEndpoint).Port;
+            probe.Stop();
+            var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var host = Link.Pair(true, IPAddress.Loopback, _ => Task.FromResult(true), limit.Token, ready, port, a);
+            await ready.Task.WaitAsync(limit.Token);
+            using var join = await Link.Pair(false, IPAddress.Loopback, _ => Task.FromResult(true), limit.Token, null, port, remote);
+            using var paired = await host;
+            Check(join.SleepKey == null && paired.SleepKey == null, remote == null ?
+                "One-sided sleep opt-in cannot create a sleep key" : "An unrelated Ethernet peer cannot link sleep");
+        }
     }
     static void Press(System.Windows.Controls.Button b)
     {
@@ -381,12 +396,16 @@ internal static class SelfTest
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(18));
         string? a = null, b = null;
         var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var t = Link.Pair(true, IPAddress.Loopback, s => { a = s; return Task.FromResult(true); }, timeout.Token, ready, port);
+        var sleep = new SleepPeer("02-01-02-03-04-05", "02-06-07-08-09-10");
+        var t = Link.Pair(true, IPAddress.Loopback, s => { a = s; return Task.FromResult(true); }, timeout.Token, ready, port, sleep);
         await ready.Task.WaitAsync(timeout.Token);
-        var u = Link.Pair(false, IPAddress.Loopback, s => { b = s; return Task.FromResult(true); }, timeout.Token, null, port);
+        var u = Link.Pair(false, IPAddress.Loopback, s => { b = s; return Task.FromResult(true); }, timeout.Token, null, port,
+            new SleepPeer(sleep.Target, sleep.Local));
         await Task.WhenAll(t, u);
         using var left = t.Result;
         using var right = u.Result;
+        Check(left.SleepKey is { Length: 32 } && left.SleepKey.SequenceEqual(right.SleepKey!),
+            "Reciprocal sleep peers exchange the same key after both pairing approvals");
         Check(a != null && a == b && a.Split('\n')[0] != a.Split('\n')[1], "Mutual TLS with identical pairing display");
         Guid id = Guid.NewGuid();
         var offer = new Offer("sample.app 日本", true);
