@@ -2,7 +2,7 @@
 
 Share one live desktop app window between two Windows PCs on a private network. The app runs on its original PC, so open tabs, unsaved edits and terminals stay in place. The other PC gets a streamed view with optional mouse and keyboard control.
 
-**Windows x64 preview · 0.8** · Both PCs must stay awake. You can use [Mouse Without Borders](https://learn.microsoft.com/windows/powertoys/mouse-without-borders) to move your pointer between PCs. Window Relay pairs separately and never needs your PowerToys security key.
+**Windows x64 preview · 0.9** · Both PCs must be awake to share windows. [Wake-on-LAN](#wake-the-other-pc-automatically) can wake the other PC when you sign in. You can use [Mouse Without Borders](https://learn.microsoft.com/windows/powertoys/mouse-without-borders) to move your pointer between PCs. Window Relay pairs separately and never needs your PowerToys security key.
 
 <p>
   <img src="docs/choose.png" width="48%" alt="Choosing between Chrome, Visual Studio Code and Windows Character Map">
@@ -11,7 +11,21 @@ Share one live desktop app window between two Windows PCs on a private network. 
 
 ## Get started
 
-[Download Window Relay 0.8.0 for Windows x64](https://github.com/ezrasong/window-relay/releases/download/v0.8.0/WindowRelay-0.8.0-win-x64.zip) or [build the app](#build-and-test). Extract the entire ZIP on both PCs. Keep `WindowVideo.dll` beside `WindowRelay.exe` for hardware acceleration. Run the executable as a regular user. The self-contained build is unsigned and includes the .NET runtime. **Install 0.8 on both PCs.** Older versions cannot receive lossless updates. Replace the DLL along with the executable.
+[Download Window Relay 0.9.0 for Windows x64](https://github.com/ezrasong/window-relay/releases/download/v0.9.0/WindowRelay-0.9.0-win-x64.zip) or [build the app](#build-and-test). Extract the entire ZIP on both PCs. Keep `WindowVideo.dll` beside `WindowRelay.exe` for hardware acceleration. Run the executable as a regular user. The self-contained build is unsigned and includes the .NET runtime.
+
+### Wake the other PC automatically
+
+For a gaming PC that also needs apps on a work PC, enable automatic wake **only on the gaming PC**. The work PC can then start independently without waking the gaming PC.
+
+1. Connect both PCs to the same trusted Ethernet subnet. On the work PC, enable Wake-on-LAN in the firmware and **Wake on Magic Packet** in the Ethernet driver. Allow the adapter to wake Windows. Check the motherboard guide for the exact setting, such as [Power On By PCI-E on ASUS boards](https://www.asus.com/us/support/faq/1045950/).
+2. On the work PC, open **Settings → Wake-on-LAN**. Select the wired adapter and note **This PC’s Ethernet address**.
+3. On the gaming PC, select its own wired adapter in the same section. Enter the work PC’s MAC address under **Other PC’s Ethernet address**. Enable **Wake the other PC automatically** and choose **Done**.
+
+Window Relay starts in the tray at [Windows sign-in](https://learn.microsoft.com/windows/win32/setupapi/run-and-runonce-registry-keys) for the current user. Each launch or resume sends a magic packet to the selected adapter’s subnet on UDP port 9. If Ethernet is unavailable, the app retries for up to 20 seconds. No button press or ongoing network polling is needed. The optional **Test wake** button sends the same request. Sending a packet cannot confirm that the other PC started.
+
+Try waking from **Sleep** first. [Power-on from full shutdown](https://learn.microsoft.com/en-us/windows/win32/power/system-power-states) depends on the receiving PC’s firmware and standby power. The receiving PC does not need a running app to wake. Wake requests cannot unlock Windows, approve pairing or put either PC to sleep. On a cold boot the sending PC must reach sign-in before Window Relay runs.
+
+Turn automatic wake off and choose **Done** to remove the startup entry. Clear the MAC address to remove the manual wake action too. If you move the executable, open Settings in the new copy and choose Done to update the startup path. Wake packets expose the target MAC on the local network. Never forward UDP port 9 to the internet.
 
 ### Choose what to share
 
@@ -120,7 +134,7 @@ With drag detection enabled you can also press F10 and drag the viewer's outer t
 
 - Share one visible, top-level app window at a time. Fullscreen and borderless fullscreen windows covering a monitor, minimized or hidden windows, capture-protected content, tool windows, owned dialogs and system shell surfaces cannot be shared as standalone windows. Some custom windows or unusually large or small windows may be unavailable.
 - Built-in exclusions include known VALORANT, Apex Legends and CS2 executable names. Add other games and sensitive apps to **Blocked apps** before pairing. The peer receives the executable name to check the offer before capture starts. Names are supplied by the sender and do not verify publisher identity.
-- Sharing includes **everything displayed in the selected window**, including tabs or projects opened later. Return the window before opening sensitive material. There is no desktop capture fallback, audio transport, automatic clipboard forwarding, autostart or Windows service.
+- Sharing includes **everything displayed in the selected window**, including tabs or projects opened later. Return the window before opening sensitive material. There is no desktop capture fallback, audio transport, automatic clipboard forwarding or Windows service. Startup at sign-in is optional and off by default.
 - [Windows Graphics Capture](https://learn.microsoft.com/windows/win32/api/windows.graphics.capture.interop/nf-windows-graphics-capture-interop-igraphicscaptureiteminterop-createforwindow) supplies frames to the NVIDIA hardware encoder (NVENC). The receiver uses Windows Media Foundation and Direct3D 11 for H.264 playback. Both video paths preserve source resolution up to 3840 × 2160 with up to two frames in flight. Larger frames scale down proportionally. Missing or unsupported acceleration can fall back to CPU JPEG at up to 15 fps. Large or animated windows still consume CPU, GPU and network bandwidth.
 - Input supports basic clicks, scrolling, printable text and navigation keys. Separate popups, shortcuts, input methods, focus and terminal editing may behave differently from local use.
 - Window Relay samples Windows move and resize state on a sending PC. Optional input goes to the selected window through window messages. The app does not modify PowerToys or games, install a driver or inject system-wide input. **There is no game publisher approval or anti-cheat guarantee.** Receive only affects Window Relay alone.
