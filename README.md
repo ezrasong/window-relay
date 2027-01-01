@@ -2,7 +2,7 @@
 
 Share one live desktop app window between two Windows PCs on a private network. The app runs on its original PC, so open tabs, unsaved edits and terminals stay in place. The other PC gets a streamed view with optional mouse and keyboard control.
 
-**Windows x64 preview · 0.11** · Both PCs must be awake to share windows. [Wake-on-LAN](#wake-the-other-pc-automatically) can wake either PC during boot, at sign-in or on resume. You can use [Mouse Without Borders](https://learn.microsoft.com/windows/powertoys/mouse-without-borders) to move your pointer between PCs. Window Relay pairs separately and never needs your PowerToys security key.
+**Windows x64 preview · 0.12** · Both PCs must be awake to share windows. [Wake-on-LAN](#wake-the-other-pc-automatically) can wake either PC during boot, at sign-in or on resume. You can use [Mouse Without Borders](https://learn.microsoft.com/windows/powertoys/mouse-without-borders) to move your pointer between PCs. Window Relay pairs separately and never needs your PowerToys security key.
 
 <p>
   <img src="docs/choose.png" width="48%" alt="Choosing between Chrome, Visual Studio Code and Windows Character Map">
@@ -11,11 +11,13 @@ Share one live desktop app window between two Windows PCs on a private network. 
 
 ## Get started
 
-[Download Window Relay 0.11.0 for Windows x64](https://github.com/ezrasong/window-relay/releases/download/v0.11.0/WindowRelay-0.11.0-win-x64.zip) or [build the app](#build-and-test). Extract the entire ZIP on both PCs. Keep `WindowVideo.dll` beside `WindowRelay.exe` for hardware acceleration. Run the executable as a regular user. The self-contained build is unsigned and includes the .NET runtime.
+[Download Window Relay 0.12.0 for Windows x64](https://github.com/ezrasong/window-relay/releases/download/v0.12.0/WindowRelay-0.12.0-win-x64.zip) or [build the app](#build-and-test). Extract the entire ZIP on both PCs. Keep `WindowVideo.dll` beside `WindowRelay.exe` for hardware acceleration. Run the executable as a regular user. The self-contained build is unsigned and includes the .NET runtime.
+
+For hands-free startup, [remember the other PC](#reconnect-automatically) during the first pairing. You can also set up Wake-on-LAN if you want one PC to start the other.
 
 ### Wake the other PC automatically
 
-Install 0.11 on **both PCs**. For two-way power control, repeat these steps on each PC. Each side can send wake requests regardless of its Host, Join or Receive only setting.
+Install 0.12 on **both PCs**. For two-way power control, repeat these steps on each PC. Each side can send wake requests regardless of its Host, Join or Receive only setting.
 
 1. Use the same trusted wired subnet. Enable Wake-on-LAN in the firmware and **Wake on Magic Packet** in the Ethernet driver. Allow the adapter to wake Windows. Check the motherboard guide for the exact setting, such as [Power On By PCI-E on ASUS boards](https://www.asus.com/us/support/faq/1045950/).
 2. Open **Settings → Power sync**. Select the local wired adapter. Enter the MAC address displayed under **This PC’s Ethernet address** on the opposite PC.
@@ -24,7 +26,7 @@ Install 0.11 on **both PCs**. For two-way power control, repeat these steps on e
 
 Press either case power button. The other PC can start once Windows and Ethernet are ready on the first PC. Try waking from **Sleep** first. [Power-on from full shutdown](https://learn.microsoft.com/en-us/windows/win32/power/system-power-states) depends on firmware and standby power. Fast Startup can interfere. The optional **Test wake** sends a packet but cannot confirm that the other PC woke. Wake-on-LAN cannot unlock Windows or approve pairing.
 
-**Before uninstalling**, turn automatic wake off and choose **Done**. Approve removal of the boot task if prompted. It is listed in Task Scheduler as `WindowRelay-Wake-<user SID>` and works independently of the app folder. Clear the MAC address to remove the manual wake action and power link. If you move the executable, open Settings in the new copy and choose Done to update the sign-in path.
+**Before uninstalling**, disconnect, choose **Forget** for any remembered PC, turn automatic wake off and choose **Done**. Approve removal of the boot task if prompted. It is listed in Task Scheduler as `WindowRelay-Wake-<user SID>` and works independently of the app folder. Clear the MAC address to remove the manual wake action and power link. If you move the executable, open Settings in the new copy and choose Done to update the sign-in path.
 
 ### Sleep together when idle
 
@@ -50,7 +52,7 @@ Save work on both PCs before shutting down. Window Relay uses a [normal Windows 
 
 - On each PC, open **Settings**. Set **Drop edge** to the side facing the other display. Under **Blocked apps**, enter the executable names to exclude, such as `Discord.exe, steam.exe`. Use commas or line breaks. Choose **Done**. The blocklist on either PC can prevent sharing. Names are case-insensitive and the `.exe` suffix is optional.
 - On a gaming PC, enable **Receive only** to disable local window sharing and drag detection. Leave it off for two-way sharing.
-- Sessions start with remote control off. To let the other PC click and type, enable **Allow remote control** on the PC that owns the window. This resets on disconnect. **Only grant access to a fully trusted PC.** Someone who can type in VS Code can also use its terminal.
+- Remote control defaults to off. To let the other PC click and type, enable **Allow remote control** on the PC that owns the window. **Only grant access to a fully trusted PC.** Someone who can type in VS Code can also use its terminal.
 
 ### Alt+Tab between PCs
 
@@ -77,7 +79,7 @@ A 3440 × 1440 frame now travels at its original resolution. For the sharpest te
 
 **The close button in the streamed app can close the real app.** Use Alt+F4 while the viewer has focus or choose **Return window** on either dashboard.
 
-**Pause sharing** in the tray to remove remote entries temporarily. **Disconnect** to revoke access. Both Alt+Tab and input permission reset after disconnect. Fullscreen detection can decline a selection until the game has actually lost focus. No game or anti-cheat compatibility has been verified.
+Choose **Pause sharing** in the tray to remove remote entries temporarily. **Disconnect** ends the session. To revoke saved access, also choose **Forget**. Fullscreen detection can decline a selection until the game has actually lost focus. No game or anti-cheat compatibility has been verified.
 
 ### Use a live Helium window
 
@@ -127,9 +129,17 @@ New frames interrupt the correction. Up to two 128 KiB blocks plus headers can b
 
 1. On the work PC, select **Host**, choose the wired network adapter under **This PC’s address**, then **Host session**. If Windows asks, allow access only on your trusted private network. The host listens on TCP port 47938 at the selected address. Never forward this port to the internet.
 2. On the second PC, select **Join**, enter the address shown on the host and choose **Join session**.
-3. Compare the **Host PC** row on both displays, then compare the **Joining PC** row on both. Choose **Codes match** on both PCs only if every group matches its counterpart. If anything differs, choose **Decline**.
+3. Compare the **Host PC** row on both displays, then compare the **Joining PC** row on both. If anything differs, choose **Decline**. If every group matches, choose whether to [remember this PC](#reconnect-automatically) before selecting **Codes match** on both PCs.
 
-Each connection uses fresh certificates for Transport Layer Security (TLS). Comparing both codes in person verifies the peer. Sessions do not reconnect automatically.
+### Reconnect automatically
+
+1. On the code screen, select **Remember this PC** on both PCs. This saves one pair, replacing any previous pair. Leave it off on both sides for a one-time session.
+2. To restore Alt+Tab and remote control after startup, first enable the permissions you want on each PC [before pairing](#alttab-between-pcs). Then select **Remember sharing permissions** on each verification screen where you want those permissions restored. Otherwise they stay off on reconnect. Browser popups always start off.
+3. After you confirm the matching codes, Window Relay starts in the tray at future Windows sign-ins. Once both users are signed in and unlocked, the PCs connect in either startup order. Relay also retries after unlock, resume or an interrupted connection. It never signs in for you.
+
+Keep the host's private IPv4 address stable, for example with a DHCP reservation on the router. If the address changes, cancel reconnect on both PCs and pair again. **Cancel** or **Disconnect** stops automatic attempts on that PC until you choose **Reconnect** or restart the app. Choose **Forget** on each disconnected PC to remove the saved pairing. Automatic wake keeps its own sign-in setting. Sleep and shutdown permissions are separate and require manual pairing after changes.
+
+Manual pairing creates fresh TLS certificates. Automatic pairing checks both saved certificates and refuses changed identities. Pair again when they expire after three years. Windows protects the saved identity and permissions for the current user in `settings.pair` beside `settings.json`. Keep this file private.
 
 ## Share and return a window
 
