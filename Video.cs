@@ -14,11 +14,18 @@ internal static class Video
     internal const int MaxPacketBytes = 8 * 1024 * 1024;
     internal static bool Fits(int width, int height) =>
         width is > 0 and <= MaxWidth && height is > 0 and <= MaxHeight;
+    internal static Size StreamSize(int width, int height)
+    {
+        if (Fits(width, height)) return new(width, height);
+        double ratio = Math.Min((double)MaxWidth / width, (double)MaxHeight / height);
+        return new(Math.Max(1, (int)(width * ratio)), Math.Max(1, (int)(height * ratio)));
+    }
     public static bool Supported(Size size) => size.Width >= 160 && size.Height >= 96 && Fits(size.Width, size.Height);
     public static int Rate(int fps) => fps is 30 or 60 or 120 or 144 or 240 ? fps : 60;
 
     [DllImport(Library), DefaultDllImportSearchPaths(Search)]
-    static extern int Encode(ref nint state, nint surface, int width, int height, int fps, out nint bytes, out int count);
+    static extern int EncodeSized(ref nint state, nint surface, int width, int height, int targetWidth, int targetHeight,
+        int fps, int packetLimit, out nint bytes, out int count);
     [DllImport(Library), DefaultDllImportSearchPaths(Search)]
     internal static extern void FreeEncoder(nint state);
     [DllImport(Library), DefaultDllImportSearchPaths(Search)]
@@ -31,7 +38,8 @@ internal static class Video
         nint ptr = MarshalInterface<IDirect3DSurface>.FromManaged(surface);
         try
         {
-            int hr = Encode(ref state, ptr, w, h, fps, out var bytes, out int count);
+            var size = StreamSize(w, h);
+            int hr = EncodeSized(ref state, ptr, w, h, size.Width, size.Height, fps, MaxPacketBytes, out var bytes, out int count);
             if (hr != 0) throw new InvalidOperationException($"Encoder error 0x{hr:X8}");
             byte[] result = GC.AllocateUninitializedArray<byte>(count);
             Marshal.Copy(bytes, result, 0, count);

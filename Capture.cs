@@ -241,8 +241,8 @@ internal sealed class Capture : IDisposable
                 fixed (byte* p = data)
                 {
                     using var src = new Bitmap(w, h, 4 * w, PixelFormat.Format32bppRgb, (nint)p);
-                    double ratio = Math.Min(1, Math.Min(1920.0 / w, 1200.0 / h));
-                    using Bitmap? small = ratio == 1 ? null : new Bitmap(src, Math.Max(1, (int)(w * ratio)), Math.Max(1, (int)(h * ratio)));
+                    var target = Video.StreamSize(w, h);
+                    using Bitmap? small = target == src.Size ? null : new Bitmap(src, target);
                     using var memory = new MemoryStream();
                     (small ?? src).Save(memory, ImageFormat.Jpeg);
                     return memory.ToArray();

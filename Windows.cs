@@ -190,7 +190,7 @@ internal static class Windows
         var outer = Bounds(key.Handle);
         var frame = Frame(key.Handle);
         // A high-DPI source needs more layout pixels than the stream carries.
-        // Bound the app surface separately from the 1920 x 1200 video budget.
+        // Bound the app surface separately from the video budget.
         double scale = Math.Min(1, Math.Min(3840d / target.Width, 2400d / target.Height));
         int width = (int)Math.Round(target.Width * scale) + outer.Width - frame.Width;
         int height = (int)Math.Round(target.Height * scale) + outer.Height - frame.Height;

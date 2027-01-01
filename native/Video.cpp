@@ -40,10 +40,9 @@ struct Encoder {
         if (session) api.nvEncDestroyEncoder(session);
         if (module) FreeLibrary(module);
     }
-    void init(ID3D11Texture2D* input, UINT width, UINT height, UINT fps) {
-        const double ratio = std::min({1.0, 1920.0 / width, 1200.0 / height});
-        w = (static_cast<UINT>(width * ratio) + 1) & ~1u;
-        h = (static_cast<UINT>(height * ratio) + 1) & ~1u;
+    void init(ID3D11Texture2D* input, UINT width, UINT height, UINT targetWidth, UINT targetHeight, UINT fps) {
+        w = (targetWidth + 1) & ~1u;
+        h = (targetHeight + 1) & ~1u;
         if (w < 160 || h < 96) throw HRESULT(E_INVALIDARG);
         module = LoadLibraryExW(L"nvEncodeAPI64.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
         if (!module) throw HRESULT(E_NOINTERFACE);
@@ -79,7 +78,8 @@ struct Encoder {
         rc.enableLookahead = 0;
         rc.zeroReorderDelay = 1;
         rc.rateControlMode = NV_ENC_PARAMS_RC_VBR;
-        rc.averageBitRate = std::clamp(w * h * fps / 6, 4000000u, 45000000u);
+        // Keep the same per-pixel target for fast ultrawide motion.
+        rc.averageBitRate = std::clamp(w * h * fps / 6, 4000000u, 100000000u);
         rc.maxBitRate = rc.averageBitRate * 2;
         rc.targetQuality = 19;
         NV_ENC_INITIALIZE_PARAMS params{};
@@ -102,7 +102,7 @@ struct Encoder {
         desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
         desc.BindFlags = D3D11_BIND_RENDER_TARGET;
         check(device->CreateTexture2D(&desc, nullptr, &texture));
-        if (ratio < 1.0) {
+        if (targetWidth < width || targetHeight < height) {
             check(device.As(&video));
             check(context.As(&scalingContext));
             D3D11_VIDEO_PROCESSOR_CONTENT_DESC content{};
@@ -134,7 +134,7 @@ struct Encoder {
         output = buf.bitstreamBuffer;
     }
 
-    void encode(ID3D11Texture2D* input, UINT width, UINT height) {
+    void encode(ID3D11Texture2D* input, UINT width, UINT height, UINT packetLimit) {
         if (scaler) {
             D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC desc{};
             desc.ViewDimension = D3D11_VPIV_DIMENSION_TEXTURE2D;
@@ -168,7 +168,7 @@ struct Encoder {
             lock.outputBitstream = output;
             nv(api.nvEncLockBitstream(session, &lock));
             try {
-                if (!lock.bitstreamSizeInBytes || lock.bitstreamSizeInBytes > 3999995) throw HRESULT(E_INVALIDARG);
+                if (!lock.bitstreamSizeInBytes || lock.bitstreamSizeInBytes > packetLimit - 5) throw HRESULT(E_INVALIDARG);
                 bytes.resize(5 + lock.bitstreamSizeInBytes);
                 bytes[0] = 1;
                 memcpy(bytes.data() + 1, &w, 2);
@@ -187,7 +187,8 @@ struct Encoder {
     }
 };
 
-API HRESULT Encode(Encoder** state, IUnknown* surface, UINT w, UINT h, UINT fps, BYTE** data, int* length) try {
+API HRESULT EncodeSized(Encoder** state, IUnknown* surface, UINT w, UINT h, UINT targetWidth, UINT targetHeight,
+                        UINT fps, UINT packetLimit, BYTE** data, int* length) try {
     ComPtr<IDirect3DDxgiInterfaceAccess> access;
     check(surface->QueryInterface(IID_PPV_ARGS(&access)));
     ComPtr<ID3D11Texture2D> input;
@@ -195,11 +196,12 @@ API HRESULT Encode(Encoder** state, IUnknown* surface, UINT w, UINT h, UINT fps,
     D3D11_TEXTURE2D_DESC desc{};
     input->GetDesc(&desc);
     if (!w || !h || w > desc.Width || h > desc.Height || w > 8192 || h > 8192) return E_INVALIDARG;
+    if (targetWidth > w || targetHeight > h || packetLimit <= 5 || !fps || fps > 240) return E_INVALIDARG;
     if (!*state) {
         *state = new Encoder();
-        (*state)->init(input.Get(), w, h, fps);
+        (*state)->init(input.Get(), w, h, targetWidth, targetHeight, fps);
     }
-    (*state)->encode(input.Get(), w, h);
+    (*state)->encode(input.Get(), w, h, packetLimit);
     *data = (*state)->bytes.data();
     *length = static_cast<int>((*state)->bytes.size());
     return S_OK;

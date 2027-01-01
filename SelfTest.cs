@@ -228,6 +228,9 @@ internal static class SelfTest
         Check(Video.ReadSize([1, 112, 13, 160, 5, 0, 0, 0, 1, 5]) == new Size(3440, 1440) &&
             Video.Supported(new(3840, 2160)) && !Video.Supported(new(3842, 2160)) && !Video.Supported(new(3840, 2162)),
             "Hardware video accepts ultrawide and UHD but bounds both dimensions");
+        Check(Video.StreamSize(3440, 1440) == new Size(3440, 1440) &&
+            Video.StreamSize(5120, 1440) == new Size(3840, 1080) &&
+            Video.StreamSize(2560, 2880) == new Size(1920, 2160), "Only oversized frames scale down, preserving aspect ratio");
         static byte[] JpegHeader(int w, int h) =>
             [255, 216, 255, 192, 0, 8, 8, (byte)(h >> 8), (byte)h, (byte)(w >> 8), (byte)w, 0];
         Check(Viewer.ValidFrame(JpegHeader(3440, 1440)) && Viewer.ValidFrame(JpegHeader(3840, 2160)) &&
@@ -428,6 +431,7 @@ internal static class SelfTest
         }
         if (Video.Installed) await TestVideo(sample);
         sample.Close();
+        await TestUltrawide(left, right, id);
         await left.Send(Kind.End, id);
         Check((await right.Read()).Type == Kind.End, "Return window packet");
         left.Dispose();
@@ -465,17 +469,67 @@ internal static class SelfTest
             return Task.CompletedTask;
         }, error => pixels.TrySetException(new Exception(error)));
         Check(await pixels.Task.WaitAsync(TimeSpan.FromSeconds(4)), "Direct3D viewer renders the expected test pixels");
-        using var large = new SampleWindow { ClientSize = new Size(2280, 760) };
+    }
+
+    static async Task TestUltrawide(Link sender, Link receiver, Guid id)
+    {
+        var size = new Size(3440, 1440);
+        var location = Screen.AllScreens.MaxBy(s => s.WorkingArea.Width)!.WorkingArea.Location + new Size(0, 10);
+        using var large = new SampleWindow { FormBorderStyle = FormBorderStyle.None, Location = location };
+        large.Paint += (_, e) =>
+        {
+            foreach (int x in new[] { 32, 1700, 3376 })
+                for (int i = 0; i < 32; i++)
+                    e.Graphics.FillRectangle(i % 2 == 0 ? Brushes.White : Brushes.Black, x + i, 700, 1, 40);
+        };
         large.Show();
-        var scaled = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Windows.SetWindowPos(large.Handle, 1, location.X, location.Y, size.Width, size.Height, 0x10);
+        large.Refresh();
+        await Task.Delay(180);
+        var captured = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var wide = new Capture(large.Handle, () => true, data =>
         {
-            scaled.TrySetResult(data);
+            captured.TrySetResult(data);
             return Task.CompletedTask;
-        }, error => scaled.TrySetException(new Exception(error)), 120);
-        var packet = await scaled.Task.WaitAsync(TimeSpan.FromSeconds(5));
-        if (packet[0] == 1) Check(Video.ReadSize(packet).Width == 1920, "GPU scales wide windows before encoding");
-        else report.Add("INFO  Wide window used JPEG. " + wide.FallbackReason);
+        }, error => captured.TrySetException(new Exception(error)), 120);
+        var packet = await captured.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var received = receiver.Read();
+        await sender.Send(Kind.Frame, id, packet);
+        var frame = await received;
+        bool hardware = frame.Data[0] == 1;
+        if (!hardware && Video.Installed) report.Add("INFO  Ultrawide fallback: " + wide.FallbackReason);
+        using var output = new Viewer("Ultrawide", false, _ => { })
+        { StartPosition = FormStartPosition.Manual, Location = location };
+        Check(frame.Id == id && frame.Type == Kind.Frame && output.Display(frame.Data) &&
+            (hardware ? Video.ReadSize(frame.Data) == size : JpegSize(frame.Data) == size),
+            $"3440 x 1440 {(hardware ? "hardware" : "JPEG")} encode, TLS transfer and decode");
+        output.Show();
+        Windows.SetWindowPos(output.Handle, 1, 0, 0, 0, 0, 0x13);
+        output.Update();
+        if (output.ClientSize != size)
+        {
+            report.Add("SKIP  Native stripe readback needs a 3440 x 1440 work area. Viewer " + output.ClientSize);
+            return;
+        }
+        var sharp = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var readback = new Capture(output.Handle, () => true, data =>
+        {
+            using var stream = new MemoryStream(data);
+            using var image = new Bitmap(stream);
+            if (image.Size == size && new[] { 32, 1700, 3376 }.All(x =>
+                Enumerable.Range(0, 16).All(i => image.GetPixel(x + 2 * i, 720).G - image.GetPixel(x + 2 * i + 1, 720).G > 100)))
+                sharp.TrySetResult();
+            return Task.CompletedTask;
+        }, error => sharp.TrySetException(new Exception(error)));
+        await sharp.Task.WaitAsync(TimeSpan.FromSeconds(4));
+        Check(true, "One-pixel stripes survive at the left, middle and right of the 3440 x 1440 viewer");
+
+        static Size JpegSize(byte[] data)
+        {
+            using var stream = new MemoryStream(data);
+            using var image = Image.FromStream(stream);
+            return image.Size;
+        }
     }
     sealed class SampleWindow : Form
     {
