@@ -194,7 +194,7 @@ public partial class PanelView : Ui.UserControl
     {
         AddressFeedback("");
         Show(Local, Hosting); Show(Remote, !Hosting);
-        Hint.Text = Hosting ? "Start a session here, then join from the other PC." : "Use the address shown in Window Relay on the host PC.";
+        Hint.Text = Hosting ? "Start a session here, then join from the other PC." : "Choose Join session to find the host on your network.";
         Primary.Content = Hosting ? "Host session" : "Join session";
         Primary.IsEnabled = !Hosting || LocalAddress != "";
         Feedback(Hosting && LocalAddress == "" ? "Connect to your private network, then choose Find a network." : "", true);
@@ -284,9 +284,9 @@ public partial class PanelView : Ui.UserControl
                 bool verifying = step == ScreenStep.Waiting;
                 Heading.Text = verifying ? "Waiting for approval" : Hosting ? "Waiting for the other PC" : "Connecting…";
                 Hint.Text = verifying ? "Confirm the matching codes on the other PC." : Hosting ?
-                    "Choose Join on the other PC and enter the address below." : "Keep both PCs on the same private network.";
+                    "Choose Join session on the other PC. Leave the address blank to find this PC." : "Keep both PCs on the same private network.";
                 PairLabel.Text = "Host address";
-                PairAddress.Text = Hosting ? LocalAddress : Peer.Text.Trim();
+                if (!verifying) PairAddress.Text = Hosting ? LocalAddress : Peer.Text.Trim();
                 Show(CopyPending, Hosting && !verifying);
                 PairHelp.Text = verifying ? "If the codes differ, cancel and start again." : "Both PCs will show a pair of codes when they connect.";
                 Primary.Content = "Cancel"; break;

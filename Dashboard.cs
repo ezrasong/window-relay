@@ -353,30 +353,52 @@ internal sealed partial class Dashboard : Form
     {
         if (session != null) return;
         bool server = View.Hosting;
-        if (!TryAddress(server ? View.LocalAddress : View.Peer.Text, out var ip))
+        bool find = !server && string.IsNullOrWhiteSpace(View.Peer.Text);
+        if (!TryAddress(server ? View.LocalAddress : View.Peer.Text, out var ip) && !find)
         {
             if (server) View.Feedback("Choose a private network adapter to host a session.", true);
-            else View.AddressFeedback(string.IsNullOrWhiteSpace(View.Peer.Text)
-                ? "Enter the host address to join."
-                : "Use the host’s private IPv4 address, such as 192.168.1.24.");
+            else View.AddressFeedback("Leave blank to find the host or enter its private IPv4 address.");
             return;
         }
         if (!CheckBlocklist()) return;
         if (preview) return;
         if (!Save()) return;
-        await RunSession(server, ip, Link.Port);
+        await RunSession(server, find ? null : ip, Link.Port);
     }
     internal Task RunTestPeer(bool server, int port, TaskCompletionSource? ready = null)
     {
         if (!preview || !View.Only) throw new InvalidOperationException("Only test receive-only previews on loopback.");
-        return RunSession(server, IPAddress.Loopback, port, ready);
+        return RunSession(server, server ? IPAddress.Loopback : null, port, ready);
     }
     internal Task TestReconnect(int port, TaskCompletionSource? ready = null)
     {
         if (!preview || remembered is not { ReceiveOnly: true } pc || session != null) throw new InvalidOperationException();
         return RunSession(pc.Hosting, IPAddress.Loopback, port, ready, pc);
     }
-    async Task RunSession(bool server, IPAddress ip, int port, TaskCompletionSource? ready = null, RememberedPC? automatic = null)
+    LanRoute[] Routes() => preview ? [LanRoute.Loopback] : LanRoute.Available();
+
+    async Task<IPAddress?> FindHost(int port, CancellationToken token)
+    {
+        View.Heading.Text = "Finding the host";
+        View.PairAddress.Text = "Searching…";
+        View.PairHelp.Text = "Choose Host session on the other PC.";
+        for (int attempt = 0; attempt < 6; attempt++)
+        {
+            token.ThrowIfCancellationRequested();
+            var found = await Discovery.Find(Routes(), null, token, preview ? port : Discovery.Port);
+            if (found != null)
+            {
+                View.PairAddress.Text = found.ToString();
+                View.Heading.Text = "Connecting…";
+                View.PairHelp.Text = "Compare the codes on both PCs before accepting.";
+                return found;
+            }
+            await Task.Delay(500, token);
+        }
+        return null;
+    }
+
+    async Task RunSession(bool server, IPAddress? ip, int port, TaskCompletionSource? ready = null, RememberedPC? automatic = null)
     {
         using var cancelSession = new CancellationTokenSource();
         session = cancelSession;
@@ -386,9 +408,16 @@ internal sealed partial class Dashboard : Form
         try
         {
             View.Present(ScreenStep.Pairing);
+            ip ??= await FindHost(port, cancelSession.Token);
+            if (ip == null)
+            {
+                reason = "No host found. Start Host session on the other PC or enter its address to join directly.";
+                return;
+            }
             var peer = automatic == null ? SelectedPeer() : null;
+            var route = server && automatic == null ? Routes().FirstOrDefault(r => r.Local.Equals(ip)) : null;
             using var link = automatic == null
-                ? await Link.Pair(server, ip, Confirm, cancelSession.Token, ready, port, peer, () => View.Remember.IsChecked == true)
+                ? await Link.Pair(server, ip, Confirm, cancelSession.Token, ready, port, peer, () => View.Remember.IsChecked == true, advertise: route)
                 : await WaitForPC(automatic, ip, port, ready, cancelSession.Token);
             if (cancelSession.IsCancellationRequested || exiting) return;
             reconnecting = false;

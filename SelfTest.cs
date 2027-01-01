@@ -352,8 +352,7 @@ internal static class SelfTest
         b.Peer.Text = "";
         Check(!b.AddressError.IsVisible, "Address feedback clears on edit");
         Press(b.Primary);
-        Check(b.AddressError.IsVisible && b.AddressError.Text.Contains("Enter"), "Missing address has specific guidance");
-        b.Peer.Text = "127.0.0.1";
+        Check(!b.AddressError.IsVisible && b.Placeholder.IsVisible, "Blank host address selects automatic discovery");
         var probe = new TcpListener(IPAddress.Loopback, 0);
         probe.Start();
         int port = ((IPEndPoint)probe.LocalEndpoint).Port;
@@ -373,6 +372,7 @@ internal static class SelfTest
             }
         }
         await Until(ScreenStep.Verify);
+        Check(b.Peer.Text == "" && b.PairAddress.Text == "127.0.0.1", "Discover the host before asking for the pairing codes");
         Check(a.HostCode.Text.Length == 29 && a.HostCode.Text == b.HostCode.Text &&
               a.JoinCode.Text == b.JoinCode.Text && a.JoinCode.Text != a.HostCode.Text, "Both dashboards display matching TLS fingerprints");
         Check(a.Remember.IsChecked != true && b.Remember.IsChecked != true, "Remembering a PC starts off on both sides");

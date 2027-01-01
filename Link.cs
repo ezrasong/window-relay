@@ -83,7 +83,7 @@ internal sealed class Link : IDisposable
 
     public static async Task<Link> Pair(bool host, IPAddress ip, Func<string, Task<bool>> confirm, CancellationToken ct,
         TaskCompletionSource? ready = null, int port = Port, PowerPeer? power = null,
-        Func<bool>? remember = null, DeviceTrust? trusted = null)
+        Func<bool>? remember = null, DeviceTrust? trusted = null, LanRoute? advertise = null)
     {
         if (!Local(ip)) throw new ArgumentException("Use a private IPv4 address.");
         using var cert = trusted?.Certificate() ?? NewIdentity();
@@ -91,7 +91,16 @@ internal sealed class Link : IDisposable
         if (host)
         {
             var listener = new TcpListener(ip, port);
-            try { listener.Start(1); ready?.TrySetResult(); client = await listener.AcceptTcpClientAsync(ct); }
+            try
+            {
+                listener.Start(1);
+                using var discovery = advertise != null && advertise.Local.Equals(ip)
+                    ? Discovery.Advertise(advertise, trusted == null ? null : cert.GetCertHash(HashAlgorithmName.SHA256),
+                        advertise == LanRoute.Loopback ? port : Discovery.Port)
+                    : null;
+                ready?.TrySetResult();
+                client = await listener.AcceptTcpClientAsync(ct);
+            }
             finally { listener.Stop(); }
         }
         else

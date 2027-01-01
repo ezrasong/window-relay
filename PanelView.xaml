@@ -68,10 +68,10 @@
                         </DockPanel>
                     </StackPanel>
                     <StackPanel x:Name="Remote" Visibility="Collapsed" Margin="0,19,0,0">
-                        <TextBlock FontWeight="SemiBold" Text="Host address" Margin="0,0,0,7"/>
+                        <TextBlock FontWeight="SemiBold" Text="Host address (optional)" Margin="0,0,0,7"/>
                         <Grid Height="40">
-                            <TextBox x:Name="Peer" FontFamily="Consolas" FontSize="16" MaxLength="15" AutomationProperties.Name="Host IPv4 address"/>
-                            <TextBlock x:Name="Placeholder" Text="e.g. 192.168.1.24" VerticalAlignment="Center" Foreground="{DynamicResource Secondary}" Margin="13,0" IsHitTestVisible="False"/>
+                            <TextBox x:Name="Peer" FontFamily="Consolas" FontSize="16" MaxLength="15" AutomationProperties.Name="Host IPv4 address, leave blank to find automatically"/>
+                            <TextBlock x:Name="Placeholder" Text="Find automatically" VerticalAlignment="Center" Foreground="{DynamicResource Secondary}" Margin="13,0" IsHitTestVisible="False"/>
                         </Grid>
                         <TextBlock x:Name="AddressError" Visibility="Collapsed" Style="{StaticResource Note}" Foreground="{DynamicResource Error}"
                                    Margin="0,6,0,0" AutomationProperties.LiveSetting="Assertive"/>
