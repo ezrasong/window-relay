@@ -10,7 +10,7 @@ using System.Text;
 
 namespace WindowRelay;
 
-internal enum Kind : byte { Start = 1, Frame, Shown, End, Input, Ping, Ready, JpegOnly, Consumed, Catalog, Pick, Selected, Subscribe }
+internal enum Kind : byte { Start = 1, Frame, Shown, End, Input, Ping, Ready, JpegOnly, Consumed, Catalog, Pick, Selected, Subscribe, Page }
 internal record Packet(Kind Type, Guid Id, byte[] Data);
 
 // Only the executable name and the session's control permission cross the
@@ -133,6 +133,7 @@ internal sealed class Link : IDisposable
     {
         if (!(type switch
         {
+            Kind.Page => size is > 0 and <= PageLink.Limit,
             Kind.Catalog => size is >= 1 and <= WindowEntry.MaxBytes,
             Kind.Pick => size == 16,
             Kind.Start or Kind.Selected => size is >= 2 and <= Offer.Limit,

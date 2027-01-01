@@ -15,6 +15,13 @@ internal sealed partial class Relay
     bool jpegOnly;
     bool videoRequested;
     internal bool HardwareViewing => viewer?.Hardware == true;
+    public event Action<PageLink>? PageReceived;
+    public bool SendPage(PageLink page)
+    {
+        if (receiveOnly || Paused || disposed || !link.Alive) return false;
+        _ = link.Send(Kind.Page, Guid.Empty, page.Pack());
+        return true;
+    }
     public bool Paused { get; private set; }
     public void Pause(bool value)
     {
@@ -76,6 +83,9 @@ internal sealed partial class Relay
                 if (disposed) break;
                 switch (p.Type)
                 {
+                    case Kind.Page when !Paused:
+                        PageReceived?.Invoke(PageLink.Read(p.Data));
+                        break;
                     case Kind.Subscribe when !receiveOnly:
                         subscribed = p.Data[0] == 1;
                         lastCatalog = [];

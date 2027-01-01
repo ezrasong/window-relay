@@ -251,6 +251,14 @@ internal static class SelfTest
             catch (InvalidDataException) { }
         }
         Check(!Offer.Valid("folder\\app") && !Offer.Valid(new string('a', 256)), "Invalid app paths and oversized offers rejected");
+        var page = PageLink.Parse("https://example.org/docs?q=test#section")!;
+        await left.Send(Kind.Page, Guid.Empty, page.Pack());
+        var address = await right.Read();
+        Check(address.Type == Kind.Page && PageLink.Read(address.Data) == page, "Page URL preserves query and fragment over TLS");
+        Check(new[] { "file:///C:/example", "javascript:alert(1)", "data:text/plain,hi", "chrome://settings",
+            "https://name:password@example.org/", "https://example.org/\nhttps://example.com", "just text",
+            "https://example.org/" + new string('a', PageLink.Limit) }.All(t => PageLink.Parse(t) == null),
+            "Page transfer rejects credentials, private browser schemes, non-web text and oversized data");
         var catalog = new WindowCatalog();
         var one = new WindowKey(1, 22, "discord");
         var two = new WindowKey(2, 22, "discord");

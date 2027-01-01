@@ -159,6 +159,13 @@ internal static class AppTests
                 if (host.Sharing || join.Viewing || Windows.Bounds(key.Handle).Location != original.Location)
                     throw new Exception("Receiver accepted a blocked app.");
                 log.Add("PASS  Receiver rejected a blocked Character Map offer");
+                PageLink? received = null;
+                join.PageReceived += value => received = value;
+                var page = PageLink.Parse("https://example.com/guide")!;
+                if (join.SendPage(page) || !host.SendPage(page)) throw new Exception("Page direction failed.");
+                for (int i = 0; i < 40 && received == null; i++) await Task.Delay(25);
+                if (received != page) throw new Exception("Page handoff failed.");
+                log.Add("PASS  A receive-only PC accepts page links without sending any");
                 host.ToggleWindow(key);
                 join.ShowRemoteWindows(true);
                 await Task.Delay(200);
