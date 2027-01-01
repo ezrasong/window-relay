@@ -87,6 +87,9 @@ internal static class Windows
     {
         "chrome" => "Google Chrome",
         "helium" => "Helium",
+        "discord" => "Discord",
+        "discordcanary" => "Discord Canary",
+        "discordptb" => "Discord PTB",
         "code" => "Visual Studio Code",
         _ => name + ".exe"
     };

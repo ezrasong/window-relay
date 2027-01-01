@@ -289,6 +289,8 @@ internal static class SelfTest
             "Page transfer rejects credentials, private browser schemes, non-web text and oversized data");
         var catalog = new WindowCatalog();
         var one = new WindowKey(1, 22, "discord");
+        Check(Windows.AppName(one.App) == "Discord" && !Windows.Allowed(one.App, ["Discord.exe"]),
+            "Discord switcher label keeps the executable blocklist");
         var two = new WindowKey(2, 22, "discord");
         Check(catalog.Refresh([one, two], true).Length == 0, "No Alt+Tab disclosure by default");
         catalog.Toggle(one);
