@@ -2,7 +2,7 @@
 
 Share one live desktop app window between two Windows PCs on a private network. The app runs on its original PC, so open tabs, unsaved edits and terminals stay in place. The other PC gets a streamed view with optional mouse and keyboard control.
 
-**Windows x64 preview · 0.10** · Both PCs must be awake to share windows. [Wake-on-LAN](#wake-the-other-pc-automatically) can wake either PC during boot, at sign-in or on resume. You can use [Mouse Without Borders](https://learn.microsoft.com/windows/powertoys/mouse-without-borders) to move your pointer between PCs. Window Relay pairs separately and never needs your PowerToys security key.
+**Windows x64 preview · 0.11** · Both PCs must be awake to share windows. [Wake-on-LAN](#wake-the-other-pc-automatically) can wake either PC during boot, at sign-in or on resume. You can use [Mouse Without Borders](https://learn.microsoft.com/windows/powertoys/mouse-without-borders) to move your pointer between PCs. Window Relay pairs separately and never needs your PowerToys security key.
 
 <p>
   <img src="docs/choose.png" width="48%" alt="Choosing between Chrome, Visual Studio Code and Windows Character Map">
@@ -11,20 +11,20 @@ Share one live desktop app window between two Windows PCs on a private network. 
 
 ## Get started
 
-[Download Window Relay 0.10.0 for Windows x64](https://github.com/ezrasong/window-relay/releases/download/v0.10.0/WindowRelay-0.10.0-win-x64.zip) or [build the app](#build-and-test). Extract the entire ZIP on both PCs. Keep `WindowVideo.dll` beside `WindowRelay.exe` for hardware acceleration. Run the executable as a regular user. The self-contained build is unsigned and includes the .NET runtime.
+[Download Window Relay 0.11.0 for Windows x64](https://github.com/ezrasong/window-relay/releases/download/v0.11.0/WindowRelay-0.11.0-win-x64.zip) or [build the app](#build-and-test). Extract the entire ZIP on both PCs. Keep `WindowVideo.dll` beside `WindowRelay.exe` for hardware acceleration. Run the executable as a regular user. The self-contained build is unsigned and includes the .NET runtime.
 
 ### Wake the other PC automatically
 
-Install 0.10 on **both PCs**. For two-way power control, repeat these steps on each PC. Each side can send wake requests regardless of its Host, Join or Receive only setting.
+Install 0.11 on **both PCs**. For two-way power control, repeat these steps on each PC. Each side can send wake requests regardless of its Host, Join or Receive only setting.
 
 1. Use the same trusted wired subnet. Enable Wake-on-LAN in the firmware and **Wake on Magic Packet** in the Ethernet driver. Allow the adapter to wake Windows. Check the motherboard guide for the exact setting, such as [Power On By PCI-E on ASUS boards](https://www.asus.com/us/support/faq/1045950/).
-2. Open **Settings → Wake-on-LAN and sleep**. Select the local wired adapter. Enter the MAC address displayed under **This PC’s Ethernet address** on the opposite PC.
+2. Open **Settings → Power sync**. Select the local wired adapter. Enter the MAC address displayed under **This PC’s Ethernet address** on the opposite PC.
 3. Enable **Wake the other PC automatically**. Window Relay starts in the tray at [Windows sign-in](https://learn.microsoft.com/windows/win32/setupapi/run-and-runonce-registry-keys) for the current user. Launch and resume send a wake request, retrying for up to 20 seconds if Ethernet is unavailable.
 4. Enable **Wake before Windows sign-in** for cold starts. Choose **Done** and approve the administrator prompt to install the [boot task](https://learn.microsoft.com/windows/win32/taskschd/boottrigger). When Windows Task Scheduler starts, the task waits up to a minute for the selected Ethernet adapter, sends the packet and exits. It runs Windows PowerShell as Local Service. The dashboard stays unelevated.
 
 Press either case power button. The other PC can start once Windows and Ethernet are ready on the first PC. Try waking from **Sleep** first. [Power-on from full shutdown](https://learn.microsoft.com/en-us/windows/win32/power/system-power-states) depends on firmware and standby power. Fast Startup can interfere. The optional **Test wake** sends a packet but cannot confirm that the other PC woke. Wake-on-LAN cannot unlock Windows or approve pairing.
 
-**Before uninstalling**, turn automatic wake off and choose **Done**. Approve removal of the boot task if prompted. It is listed in Task Scheduler as `WindowRelay-Wake-<user SID>` and works independently of the app folder. Clear the MAC address to remove the manual wake action and sleep link. If you move the executable, open Settings in the new copy and choose Done to update the sign-in path.
+**Before uninstalling**, turn automatic wake off and choose **Done**. Approve removal of the boot task if prompted. It is listed in Task Scheduler as `WindowRelay-Wake-<user SID>` and works independently of the app folder. Clear the MAC address to remove the manual wake action and power link. If you move the executable, open Settings in the new copy and choose Done to update the sign-in path.
 
 ### Sleep together when idle
 
@@ -32,9 +32,19 @@ Press either case power button. The other PC can start once Windows and Ethernet
 2. Leave Window Relay running on both PCs, including in the tray. The sleep link persists across screen locks and window session disconnects. Only link PCs you trust. Disable the switch and choose **Done** to forget the local link.
 3. When Windows [signals suspend](https://learn.microsoft.com/windows/win32/power/pbt-apmsuspend) on either PC, the other PC can follow if it has had no input for at least a minute. Automatic and manual sleep both count. The other PC skips requests during fullscreen use, within a minute of resume, or while verifying a connection or editing settings. It never catches up on a skipped request.
 
-Move the mouse or press a key during the ten-second warning to cancel. **Pause sleep sync** in the tray menu before leaving a render, download or AI job unattended. A PC can be busy even when there is no input. The pause lasts until you resume sync or restart Window Relay. Sleep sync never requests shutdown.
+Move the mouse or press a key during the ten-second warning to cancel. **Pause power sync** in the tray menu before leaving a render, download or AI job unattended. A PC can be busy even when there is no input. The pause lasts until you resume sync or restart Window Relay. Sleep sync never requests shutdown.
 
-Sleep delivery is best effort. The network may power down before the packet leaves, and Windows can decline sleep. Keep both clocks synchronized within 15 seconds. Use the Windows Firewall private profile on your trusted LAN. Wake uses UDP 9 and exposes the target MAC. Sleep uses authenticated UDP broadcasts on port 47939 with a key exchanged during verified TLS pairing and protected for the current Windows user. Never forward either port to the internet.
+Power requests are best effort. The network may power down before the packet leaves, and Windows can decline sleep. Keep both clocks synchronized within 15 seconds. Use the Windows Firewall private profile on your trusted LAN. Wake uses UDP 9 and exposes the target MAC. Sleep and shutdown use authenticated UDP broadcasts on port 47939 with a key exchanged during verified TLS pairing and protected for the current Windows user. Never forward either port to the internet.
+
+### Shut down together
+
+1. Under **Settings → Power sync**, enter the other PC’s wired MAC address and enable **Shut down together** on both PCs. This permission is off by default. Sleep is optional. Match the sleep and shutdown switches on both PCs, then select **Done**.
+2. [Pair and verify the PCs](#pair-the-pcs) after changing either permission. A previous sleep-only pairing cannot authorize shutdown. Disconnect and check for **Linked** in Settings. Leave Window Relay running on both PCs, even when you finish sharing windows.
+3. Choose **Start → Power → Shut down** on either PC. The other PC shows a 30-second countdown. Select **Keep this PC on**, move the mouse or press any key to cancel. Fullscreen use, a recent resume, verification and an open Settings screen also block the request.
+
+Save work on both PCs before shutting down. Window Relay uses a [normal Windows shutdown](https://learn.microsoft.com/windows-server/administration/windows-commands/shutdown) without forcing apps closed. An app with unsaved work can block it. The countdown can run while the screen is locked. Choose **Pause power sync** from the tray before leaving a download, render or AI job unattended. That pauses sleep and shutdown until you resume or restart the app. Automatic wake has its own switch.
+
+[Windows session-ending messages](https://learn.microsoft.com/windows/win32/shutdown/wm-endsession) can mean either shutdown or restart. Relay requires a confirmed session end and a recent User32 event 1074 from a recognized Windows shell process with the value `power off`. It ignores restart, sign-out, closing Relay, network loss and shutdown.exe. Unrecognized or localized events, an unavailable System log, a power cut or early network teardown can leave the second PC on. Do not rely on linked shutdown to guarantee that both PCs are off.
 
 ### Choose what to share
 
