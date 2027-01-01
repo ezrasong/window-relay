@@ -2,7 +2,7 @@
 
 Share one live desktop app window between two Windows PCs on a private network. The app runs on its original PC, so open tabs, unsaved edits and terminals stay in place. The other PC gets a streamed view with optional mouse and keyboard control.
 
-**Windows x64 preview · 0.9** · Both PCs must be awake to share windows. [Wake-on-LAN](#wake-the-other-pc-automatically) can wake the other PC when you sign in. You can use [Mouse Without Borders](https://learn.microsoft.com/windows/powertoys/mouse-without-borders) to move your pointer between PCs. Window Relay pairs separately and never needs your PowerToys security key.
+**Windows x64 preview · 0.10** · Both PCs must be awake to share windows. [Wake-on-LAN](#wake-the-other-pc-automatically) can wake either PC during boot, at sign-in or on resume. You can use [Mouse Without Borders](https://learn.microsoft.com/windows/powertoys/mouse-without-borders) to move your pointer between PCs. Window Relay pairs separately and never needs your PowerToys security key.
 
 <p>
   <img src="docs/choose.png" width="48%" alt="Choosing between Chrome, Visual Studio Code and Windows Character Map">
@@ -11,21 +11,30 @@ Share one live desktop app window between two Windows PCs on a private network. 
 
 ## Get started
 
-[Download Window Relay 0.9.0 for Windows x64](https://github.com/ezrasong/window-relay/releases/download/v0.9.0/WindowRelay-0.9.0-win-x64.zip) or [build the app](#build-and-test). Extract the entire ZIP on both PCs. Keep `WindowVideo.dll` beside `WindowRelay.exe` for hardware acceleration. Run the executable as a regular user. The self-contained build is unsigned and includes the .NET runtime.
+[Download Window Relay 0.10.0 for Windows x64](https://github.com/ezrasong/window-relay/releases/download/v0.10.0/WindowRelay-0.10.0-win-x64.zip) or [build the app](#build-and-test). Extract the entire ZIP on both PCs. Keep `WindowVideo.dll` beside `WindowRelay.exe` for hardware acceleration. Run the executable as a regular user. The self-contained build is unsigned and includes the .NET runtime.
 
 ### Wake the other PC automatically
 
-For a gaming PC that also needs apps on a work PC, enable automatic wake **only on the gaming PC**. The work PC can then start independently without waking the gaming PC.
+Install 0.10 on **both PCs**. For two-way power control, repeat these steps on each PC. Each side can send wake requests regardless of its Host, Join or Receive only setting.
 
-1. Connect both PCs to the same trusted Ethernet subnet. On the work PC, enable Wake-on-LAN in the firmware and **Wake on Magic Packet** in the Ethernet driver. Allow the adapter to wake Windows. Check the motherboard guide for the exact setting, such as [Power On By PCI-E on ASUS boards](https://www.asus.com/us/support/faq/1045950/).
-2. On the work PC, open **Settings → Wake-on-LAN**. Select the wired adapter and note **This PC’s Ethernet address**.
-3. On the gaming PC, select its own wired adapter in the same section. Enter the work PC’s MAC address under **Other PC’s Ethernet address**. Enable **Wake the other PC automatically** and choose **Done**.
+1. Use the same trusted wired subnet. Enable Wake-on-LAN in the firmware and **Wake on Magic Packet** in the Ethernet driver. Allow the adapter to wake Windows. Check the motherboard guide for the exact setting, such as [Power On By PCI-E on ASUS boards](https://www.asus.com/us/support/faq/1045950/).
+2. Open **Settings → Wake-on-LAN and sleep**. Select the local wired adapter. Enter the MAC address displayed under **This PC’s Ethernet address** on the opposite PC.
+3. Enable **Wake the other PC automatically**. Window Relay starts in the tray at [Windows sign-in](https://learn.microsoft.com/windows/win32/setupapi/run-and-runonce-registry-keys) for the current user. Launch and resume send a wake request, retrying for up to 20 seconds if Ethernet is unavailable.
+4. Enable **Wake before Windows sign-in** for cold starts. Choose **Done** and approve the administrator prompt to install the [boot task](https://learn.microsoft.com/windows/win32/taskschd/boottrigger). When Windows Task Scheduler starts, the task waits up to a minute for the selected Ethernet adapter, sends the packet and exits. It runs Windows PowerShell as Local Service. The dashboard stays unelevated.
 
-Window Relay starts in the tray at [Windows sign-in](https://learn.microsoft.com/windows/win32/setupapi/run-and-runonce-registry-keys) for the current user. Each launch or resume sends a magic packet to the selected adapter’s subnet on UDP port 9. If Ethernet is unavailable, the app retries for up to 20 seconds. No button press or ongoing network polling is needed. The optional **Test wake** button sends the same request. Sending a packet cannot confirm that the other PC started.
+Press either case power button. The other PC can start once Windows and Ethernet are ready on the first PC. Try waking from **Sleep** first. [Power-on from full shutdown](https://learn.microsoft.com/en-us/windows/win32/power/system-power-states) depends on firmware and standby power. Fast Startup can interfere. The optional **Test wake** sends a packet but cannot confirm that the other PC woke. Wake-on-LAN cannot unlock Windows or approve pairing.
 
-Try waking from **Sleep** first. [Power-on from full shutdown](https://learn.microsoft.com/en-us/windows/win32/power/system-power-states) depends on the receiving PC’s firmware and standby power. The receiving PC does not need a running app to wake. Wake requests cannot unlock Windows, approve pairing or put either PC to sleep. On a cold boot the sending PC must reach sign-in before Window Relay runs.
+**Before uninstalling**, turn automatic wake off and choose **Done**. Approve removal of the boot task if prompted. It is listed in Task Scheduler as `WindowRelay-Wake-<user SID>` and works independently of the app folder. Clear the MAC address to remove the manual wake action and sleep link. If you move the executable, open Settings in the new copy and choose Done to update the sign-in path.
 
-Turn automatic wake off and choose **Done** to remove the startup entry. Clear the MAC address to remove the manual wake action too. If you move the executable, open Settings in the new copy and choose Done to update the startup path. Wake packets expose the target MAC on the local network. Never forward UDP port 9 to the internet.
+### Sleep together when idle
+
+1. Set both Ethernet addresses as above. Enable **Sleep together when idle** on each PC and choose **Done**. [Pair the PCs](#pair-the-pcs) once and check that both show **Linked** in Settings after you disconnect.
+2. Leave Window Relay running on both PCs, including in the tray. The sleep link persists across screen locks and window session disconnects. Only link PCs you trust. Disable the switch and choose **Done** to forget the local link.
+3. When Windows [signals suspend](https://learn.microsoft.com/windows/win32/power/pbt-apmsuspend) on either PC, the other PC can follow if it has had no input for at least a minute. Automatic and manual sleep both count. The other PC skips requests during fullscreen use, within a minute of resume, or while verifying a connection or editing settings. It never catches up on a skipped request.
+
+Move the mouse or press a key during the ten-second warning to cancel. **Pause sleep sync** in the tray menu before leaving a render, download or AI job unattended. A PC can be busy even when there is no input. The pause lasts until you resume sync or restart Window Relay. Sleep sync never requests shutdown.
+
+Sleep delivery is best effort. The network may power down before the packet leaves, and Windows can decline sleep. Keep both clocks synchronized within 15 seconds. Use the Windows Firewall private profile on your trusted LAN. Wake uses UDP 9 and exposes the target MAC. Sleep uses authenticated UDP broadcasts on port 47939 with a key exchanged during verified TLS pairing and protected for the current Windows user. Never forward either port to the internet.
 
 ### Choose what to share
 
