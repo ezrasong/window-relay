@@ -1,10 +1,11 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Buffers.Binary;
 using System.Drawing.Drawing2D;
 
 namespace WindowRelay;
 
-internal enum ActionCode { Move = 1, LeftDown, LeftUp, RightDown, RightUp, Wheel, Text, Key, Browser, MiddleDown, MiddleUp, Resize }
+internal enum ActionCode { Move = 1, LeftDown, LeftUp, RightDown, RightUp, Wheel, Text, Key, Browser, MiddleDown, MiddleUp, Resize, DoubleClick }
 
 internal readonly record struct ActionData(ActionCode Code, int X = 0, int Y = 0, int Value = 0)
 {
@@ -67,6 +68,7 @@ internal readonly record struct ActionData(ActionCode Code, int X = 0, int Y = 0
         {
             ActionCode.Move => PostMessage(w, 0x200, Value == 1 ? 1 : 0, point),
             ActionCode.LeftDown => PostMessage(w, 0x201, 1, point),
+            ActionCode.DoubleClick => PostMessage(w, 0x203, 1, point),
             ActionCode.LeftUp => PostMessage(w, 0x202, 0, point),
             ActionCode.RightDown => PostMessage(w, 0x204, 2, point),
             ActionCode.RightUp => PostMessage(w, 0x205, 0, point),
@@ -133,7 +135,8 @@ internal sealed class Viewer : Form
         image = null;
         videoSize = Size.Empty;
         viewport = Rectangle.Empty;
-        held = false;
+        mouseTail?.Stop();
+        held = asMiddle = false;
         Invalidate();
     }
 
@@ -144,6 +147,10 @@ internal sealed class Viewer : Form
         decoder = 0;
     }
     long lastMove;
+    Point latest;
+    bool asMiddle;
+    System.Windows.Forms.Timer? mouseTail;
+    internal static bool MoveDue(long elapsed) => elapsed >= Stopwatch.Frequency / 120;
     Rectangle viewport;
     bool held;
     public Viewer(string app, bool control, Action<ActionData> send, bool browser = false)
@@ -235,17 +242,46 @@ internal sealed class Viewer : Form
         e.Graphics.InterpolationMode = InterpolationMode.Bilinear;
         e.Graphics.DrawImage(image, viewport);
     }
+    static int Coordinate(int point, int offset, int size) =>
+        (int)Math.Clamp((long)(point - offset) * 65536 / size, 0, 65535);
+
     void Pointer(ActionCode kind, Point p, int value = 0)
     {
         if (!control || !ContainsFocus || viewport.Width <= 0 || viewport.Height <= 0 || (!held && !viewport.Contains(p))) return;
-        send(new ActionData(kind, Math.Clamp((p.X - viewport.X) * 65536 / viewport.Width, 0, 65535),
-            Math.Clamp((p.Y - viewport.Y) * 65536 / viewport.Height, 0, 65535), value));
+        send(new ActionData(kind, Coordinate(p.X, viewport.Left, viewport.Width),
+            Coordinate(p.Y, viewport.Top, viewport.Height), value));
+    }
+    // Send immediately up to 120 Hz. If motion stops between samples,
+    // deliver the final position once and leave no timer running.
+    void FlushMove()
+    {
+        mouseTail?.Stop();
+        lastMove = Stopwatch.GetTimestamp();
+        Pointer(ActionCode.Move, latest, held && !asMiddle ? 1 : 0);
     }
     protected override void OnMouseMove(MouseEventArgs e)
     {
-        if (Environment.TickCount64 - lastMove < 20) return;
-        lastMove = Environment.TickCount64;
-        Pointer(ActionCode.Move, e.Location, held ? 1 : 0);
+        if (!control || !ContainsFocus || viewport.IsEmpty) return;
+        latest = e.Location;
+        if (MoveDue(Stopwatch.GetTimestamp() - lastMove)) { FlushMove(); return; }
+        if (mouseTail == null)
+        {
+            mouseTail = new() { Interval = 9 };
+            mouseTail.Tick += (_, _) => FlushMove();
+        }
+        mouseTail.Start();
+    }
+    protected override void OnDeactivate(EventArgs e)
+    {
+        mouseTail?.Stop();
+        if (held || asMiddle)
+        {
+            if (!viewport.IsEmpty)
+                send(new(asMiddle ? ActionCode.MiddleUp : ActionCode.LeftUp, Coordinate(latest.X, viewport.Left, viewport.Width),
+                    Coordinate(latest.Y, viewport.Top, viewport.Height)));
+            asMiddle = held = false;
+        }
+        base.OnDeactivate(e);
     }
     internal bool Shortcut(Keys keys)
     {
@@ -261,8 +297,15 @@ internal sealed class Viewer : Form
 
     protected override void OnMouseDown(MouseEventArgs e)
     {
-        if (!viewport.Contains(e.Location)) return;
-        if (e.Button == MouseButtons.Left) { held = true; Pointer(ActionCode.LeftDown, e.Location); }
+        mouseTail?.Stop();
+        if (!control || !ContainsFocus || !viewport.Contains(e.Location)) return;
+        latest = e.Location;
+        if (e.Button == MouseButtons.Left)
+        {
+            asMiddle = browser && ModifierKeys == Keys.Control;
+            held = true;
+            Pointer(asMiddle ? ActionCode.MiddleDown : e.Clicks == 2 ? ActionCode.DoubleClick : ActionCode.LeftDown, e.Location);
+        }
         if (e.Button == MouseButtons.Right) Pointer(ActionCode.RightDown, e.Location);
         if (e.Button == MouseButtons.Middle) Pointer(ActionCode.MiddleDown, e.Location);
         if (e.Button == MouseButtons.XButton1) Shortcut(Keys.BrowserBack);
@@ -270,7 +313,12 @@ internal sealed class Viewer : Form
     }
     protected override void OnMouseUp(MouseEventArgs e)
     {
-        if (e.Button == MouseButtons.Left) { Pointer(ActionCode.LeftUp, e.Location); held = false; }
+        mouseTail?.Stop();
+        if (e.Button == MouseButtons.Left && held)
+        {
+            Pointer(asMiddle ? ActionCode.MiddleUp : ActionCode.LeftUp, e.Location);
+            held = asMiddle = false;
+        }
         if (e.Button == MouseButtons.Right) Pointer(ActionCode.RightUp, e.Location);
         if (e.Button == MouseButtons.Middle) Pointer(ActionCode.MiddleUp, e.Location);
     }
@@ -294,5 +342,5 @@ internal sealed class Viewer : Form
         if (control && (ModifierKeys & (Keys.Alt | Keys.Control)) == 0 && !char.IsControl(e.KeyChar))
             send(new ActionData(ActionCode.Text, Value: e.KeyChar));
     }
-    protected override void Dispose(bool disposing) { if (disposing) { resizeDelay?.Dispose(); StopVideo(); image?.Dispose(); } base.Dispose(disposing); }
+    protected override void Dispose(bool disposing) { if (disposing) { mouseTail?.Dispose(); resizeDelay?.Dispose(); StopVideo(); image?.Dispose(); } base.Dispose(disposing); }
 }

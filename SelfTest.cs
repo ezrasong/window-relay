@@ -298,6 +298,8 @@ internal static class SelfTest
         var both = catalog.Refresh([one, two], false);
         Check(both.Length == 2 && both[0].Token != both[1].Token && !both[0].Offer.Control,
             "Multiple windows of the same app have separate view-only entries");
+        Check(Viewer.MoveDue(System.Diagnostics.Stopwatch.Frequency / 120) &&
+            !Viewer.MoveDue(System.Diagnostics.Stopwatch.Frequency / 240), "120 Hz pointer pacing threshold");
         Check(BrowserKeys.Map(Keys.Control | Keys.L) == BrowserAction.Address &&
             BrowserKeys.Map(Keys.Control | Keys.D9) == BrowserAction.LastTab &&
             BrowserKeys.Map(Keys.Control | Keys.Shift | Keys.Tab) == BrowserAction.Previous,
