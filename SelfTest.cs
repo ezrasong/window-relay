@@ -24,6 +24,7 @@ internal static class SelfTest
             try
             {
                 TestWakeLan();
+                await TestSleepSync();
                 await Tests();
                 if (fixtures) await AppTests.Run(report, Path.GetDirectoryName(Path.GetFullPath(resultPath))!);
                 using var form = new Dashboard(true) { StartPosition = FormStartPosition.Manual, Location = new Point(-20000, -20000), ShowInTaskbar = false };
@@ -78,6 +79,32 @@ internal static class SelfTest
         var sender = new IPEndPoint(IPAddress.Any, 0);
         Check(receiver.Receive(ref sender).SequenceEqual(WakeLan.Packet(mac)) && sender.Address.Equals(route.Local),
             "Wake sends one complete datagram from the selected adapter on loopback");
+    }
+    static async Task TestSleepSync()
+    {
+        var a = new SleepPeer("02-AA-AA-AA-AA-AA", "02-BB-BB-BB-BB-BB");
+        var b = new SleepPeer(a.Target, a.Local);
+        var key = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32);
+        string saved = a.Protect(key);
+        Check(a.Open(saved)!.SequenceEqual(key) && b.Open(saved) == null && a.Open("bad data") == null,
+            "Sleep key storage is protected for the local user and bound to the selected pair");
+        var left = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var right = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int count = 0;
+        using var sender = new SleepSync(a, key, () => left.TrySetResult(), 0);
+        using var receiver = new SleepSync(b, key, () => { Interlocked.Increment(ref count); right.TrySetResult(); }, 0);
+        using var stranger = new SleepSync(a, new byte[32], () => { }, 0);
+        var packet = sender.Packet(100);
+        Check(!receiver.Accept(packet[..49], 100) && !receiver.Accept(packet, 116) && !receiver.Accept(packet, 84) &&
+            !receiver.Accept(stranger.Packet(100), 100) && !sender.Accept(packet, 100),
+            "Sleep rejects truncated, stale, future, unauthenticated and reflected requests");
+        Check(receiver.Accept(packet, 101) && !receiver.Accept(packet, 101), "Sleep ignores replayed requests");
+        var route = new WakeLan("test", "Loopback", a.Local, IPAddress.Loopback, IPAddress.Loopback);
+        sender.Send(route, receiver.LocalPort);
+        await right.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        receiver.Send(route with { Mac = b.Local }, sender.LocalPort);
+        await left.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        Check(count == 1, "Bidirectional sleep requests over UDP deliver repeated copies only once");
     }
     static void Press(System.Windows.Controls.Button b)
     {
