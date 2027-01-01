@@ -6,9 +6,9 @@ namespace WindowRelay;
 
 internal sealed partial class Dashboard
 {
-    PowerSync? sleep;
-    bool sleepPaused, suspending, following;
-    int sleepGeneration;
+    PowerSync? powerLink;
+    bool powerPaused, suspending, following;
+    int powerGeneration;
     long lastResume;
     long suppressEchoUntil;
 
@@ -25,28 +25,28 @@ internal sealed partial class Dashboard
     bool CanFollow()
     {
         var input = new LastInput { Size = (uint)Marshal.SizeOf<LastInput>() };
-        return !preview && !exiting && !saving && !suspending && !following && !IsDisposed &&
+        return !preview && !exiting && !saving && !suspending && !following && !shutdownPending && !IsDisposed &&
             View.Step is not (ScreenStep.Verify or ScreenStep.Options) && GetLastInputInfo(ref input) &&
-            SleepAllowed(unchecked((uint)Environment.TickCount - input.Time), Windows.Fullscreen(), sleepPaused,
+            SleepAllowed(unchecked((uint)Environment.TickCount - input.Time), Windows.Fullscreen(), powerPaused,
                 Environment.TickCount64 - lastResume);
     }
 
     PowerPeer? SelectedPeer()
     {
-        if (wake is not { SyncSleep: true } settings) return null;
+        if (wake is not { Actions: not PowerAction.None } settings) return null;
         var adapter = WakeAdapters().FirstOrDefault(r => r.Id == settings.Adapter);
-        return adapter == null ? null : new PowerPeer(adapter.Mac, settings.Target);
+        return adapter == null ? null : new PowerPeer(adapter.Mac, settings.Target, settings.Actions);
     }
 
-    void RefreshSleep()
+    void RefreshPower()
     {
-        sleepGeneration++;
-        sleep?.Dispose();
-        sleep = null;
-        if (preview || wake is not { SyncSleep: true, PairKey: not null, LocalMac: not null } settings) return;
+        powerGeneration++;
+        powerLink?.Dispose();
+        powerLink = null;
+        if (preview || wake is not { Actions: not PowerAction.None, PairKey: not null, LocalMac: not null } settings) return;
         string local = WakeLan.Normalize(settings.LocalMac);
         if (local == "") return;
-        var peer = new PowerPeer(local, settings.Target);
+        var peer = new PowerPeer(local, settings.Target, settings.Actions);
         if (peer.Open(settings.PairKey) is not { } key) return;
         try
         {
@@ -57,50 +57,57 @@ internal sealed partial class Dashboard
                 if (IsHandleCreated && !exiting)
                     BeginInvoke((Action)(() =>
                     {
-                        if (active == sleep && action == PowerAction.Sleep && Environment.TickCount64 - received < 3000) FollowSleep();
+                        if (active != powerLink || Environment.TickCount64 - received >= 3000) return;
+                        if (action == PowerAction.Shutdown) FollowShutdown();
+                        else if (action == PowerAction.Sleep && wake?.SyncSleep == true) FollowSleep();
                     }));
             });
-            sleep = active;
+            powerLink = active;
         }
         catch (SocketException)
         {
-            View.Feedback("Sleep sync unavailable. Check UDP port 47939 and close any second copy of Window Relay.", true);
+            View.Feedback("Power sync unavailable. Check UDP port 47939 and close any second copy of Window Relay.", true);
         }
     }
 
-    void LinkSleep(PowerPeer? peer, byte[]? shared)
+    void LinkPower(PowerPeer? peer, byte[]? shared)
     {
-        if (peer == null || wake == null || shared == null) return;
+        if (peer == null || wake == null) return;
+        if (shared == null)
+        {
+            View.Feedback("Power sync wasn’t paired. Match the Ethernet addresses and power options on both PCs.", true);
+            return;
+        }
         try
         {
             wake = wake with { LocalMac = peer.Local, PairKey = peer.Protect(shared) };
-            RefreshSleep();
+            RefreshPower();
             Save();
         }
-        catch (CryptographicException) { View.Feedback("Couldn’t protect the sleep key. Pair again to retry.", true); }
+        catch (CryptographicException) { View.Feedback("Couldn’t protect the power sync key. Pair again to retry.", true); }
         finally { CryptographicOperations.ZeroMemory(shared); }
     }
 
-    void SleepStatus()
+    void PowerStatus()
     {
-        View.SleepHint.Text = wake?.SyncSleep != true ? "Enable on both PCs, then pair once. Works while Window Relay is running, even after disconnecting." :
-            sleepPaused ? "Paused in the tray menu." :
-            sleep == null ? "Pair both PCs with matching Ethernet addresses. Check UDP port 47939 if already paired." :
-            sleep.Error != null ? "Listener stopped. Restart Window Relay to retry." :
-            "Linked. Sleep sync stays active after window sharing ends.";
+        View.SleepHint.Text = wake is not { Actions: not PowerAction.None } ? "Match sleep and shutdown settings on both PCs, then pair. These permissions stay active after disconnecting." :
+            powerPaused ? "Paused in the tray menu." :
+            powerLink == null ? "Pair both PCs with matching Ethernet addresses. Check UDP port 47939 if already paired." :
+            powerLink.Error != null ? "Listener stopped. Restart Window Relay to retry." :
+            "Linked. Power sync stays active after window sharing ends.";
     }
 
     void Suspending()
     {
         wakeGeneration++;
-        sleepGeneration++;
-        if (CanNotify(suspending, following, sleepPaused, Environment.TickCount64, suppressEchoUntil) &&
-            sleep != null && wake is { SyncSleep: true } settings)
+        powerGeneration++;
+        if (!exiting && !saving && endQuery == default && CanNotify(suspending, following, powerPaused, Environment.TickCount64, suppressEchoUntil) &&
+            powerLink != null && wake is { SyncSleep: true } settings)
         {
             var route = WakeAdapters().FirstOrDefault(a => a.Id == settings.Adapter);
             if (route != null)
             {
-                try { sleep.Send(route); }
+                try { powerLink.Send(route); }
                 catch (SocketException) { } // The adapter may already be powering down.
             }
         }
@@ -110,25 +117,25 @@ internal sealed partial class Dashboard
 
     void Resumed()
     {
-        sleepGeneration++;
+        powerGeneration++;
         lastResume = Environment.TickCount64;
         suppressEchoUntil = 0;
         suspending = false;
         following = false;
-        if (sleep?.Error != null) RefreshSleep();
+        if (powerLink?.Error != null) RefreshPower();
         AutomaticWake();
     }
 
     async void FollowSleep()
     {
         if (!CanFollow() || SelectedPeer() is not { } peer || peer.Local != wake?.LocalMac) return;
-        int generation = ++sleepGeneration;
+        int generation = ++powerGeneration;
         long started = Environment.TickCount64;
         if (tray.Visible) tray.ShowBalloonTip(8000, "Other PC went to sleep",
             "Sleeping in 10 seconds. Move the mouse or press a key to stay awake.", ToolTipIcon.Info);
         else View.Feedback("Sleeping in 10 seconds. Move the mouse or press a key to stay awake.");
         await Task.Delay(10_000);
-        if (generation != sleepGeneration || exiting || IsDisposed) return;
+        if (generation != powerGeneration || exiting || IsDisposed) return;
         if (!CanFollow() || Environment.TickCount64 - started > 15_000)
         {
             if (!tray.Visible) View.Feedback("Sleep cancelled.");

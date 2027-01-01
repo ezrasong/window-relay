@@ -10,7 +10,11 @@ namespace WindowRelay;
 internal sealed partial class Dashboard
 {
     internal sealed record WakeSettings(string Adapter, string Target, bool Automatic, bool Boot = false,
-        bool SyncSleep = false, string? LocalMac = null, string? PairKey = null);
+        bool SyncSleep = false, string? LocalMac = null, string? PairKey = null, bool SyncShutdown = false)
+    {
+        [System.Text.Json.Serialization.JsonIgnore]
+        internal PowerAction Actions => (SyncSleep ? PowerAction.Sleep : 0) | (SyncShutdown ? PowerAction.Shutdown : 0);
+    }
     WakeSettings? wake;
     string? wakeAdapter;
     int wakeGeneration;
@@ -49,8 +53,8 @@ internal sealed partial class Dashboard
         View.WakeTest.IsEnabled = View.AutoWake.IsEnabled = valid;
         if (!valid) View.AutoWake.IsChecked = false;
         View.BootWake.IsEnabled = valid && View.AutoWake.IsChecked == true;
-        View.SyncSleep.IsEnabled = valid;
-        if (!valid) View.SyncSleep.IsChecked = false;
+        View.SyncShutdown.IsEnabled = View.SyncSleep.IsEnabled = valid;
+        if (!valid) View.SyncShutdown.IsChecked = View.SyncSleep.IsChecked = false;
         if (!View.BootWake.IsEnabled) View.BootWake.IsChecked = false;
     }
 
@@ -116,9 +120,11 @@ internal sealed partial class Dashboard
         else
         {
             bool sync = View.SyncSleep.IsChecked == true;
-            var existing = sync && wake?.Adapter == wakeAdapter && wake.Target == mac ? wake : null;
+            bool shutdown = View.SyncShutdown.IsChecked == true;
+            var existing = (sync || shutdown) && wake?.Adapter == wakeAdapter && wake.Target == mac &&
+                wake.SyncSleep == sync && wake.SyncShutdown == shutdown ? wake : null;
             return new(wakeAdapter, mac, View.AutoWake.IsChecked == true, View.BootWake.IsChecked == true, sync,
-                existing?.LocalMac, existing?.PairKey);
+                existing?.LocalMac, existing?.PairKey, shutdown);
         }
         View.WakeTarget.Focus();
         return null;

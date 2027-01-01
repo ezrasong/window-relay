@@ -55,7 +55,7 @@ internal sealed partial class Dashboard : Form
         View.Next += Advance;
         View.Cancel += CancelOrBack;
         WireWake();
-        View.OpenSettings += () => { View.Present(ScreenStep.Options); SelectWakeAdapter(false); SleepStatus(); };
+        View.OpenSettings += () => { View.Present(ScreenStep.Options); SelectWakeAdapter(false); PowerStatus(); };
         View.PickAddress += () => Networks(true);
         View.Reload += Scan;
         View.SendPage = page => relay?.SendPage(page) == true;
@@ -64,10 +64,10 @@ internal sealed partial class Dashboard : Form
         var menu = tray.ContextMenuStrip = new ContextMenuStrip();
         menu.Items.Add("Show Window Relay", null, (_, _) => Reveal());
         var wakeItem = menu.Items.Add("Wake other PC", null, (_, _) => { Reveal(); WakeNow(); });
-        var sleepItem = menu.Items.Add("Pause sleep sync", null, (_, _) =>
+        var powerItem = menu.Items.Add("Pause power sync", null, (_, _) =>
         {
-            sleepPaused = !sleepPaused;
-            sleepGeneration++;
+            powerPaused = !powerPaused;
+            powerGeneration++;
         });
         var returnItem = menu.Items.Add("Return window", null, (_, _) => Return());
         var pauseItem = menu.Items.Add("Pause sharing", null, (_, _) => relay?.Pause(!relay.Paused));
@@ -75,8 +75,8 @@ internal sealed partial class Dashboard : Form
         menu.Opening += (_, _) =>
         {
             wakeItem.Visible = View.Step == ScreenStep.Connect && wake != null;
-            sleepItem.Visible = sleep != null;
-            sleepItem.Text = sleepPaused ? "Resume sleep sync" : "Pause sleep sync";
+            powerItem.Visible = powerLink != null;
+            powerItem.Text = powerPaused ? "Resume power sync" : "Pause power sync";
             returnItem.Enabled = relay is { Sharing: true } or { Viewing: true };
             pauseItem.Enabled = relay != null;
             pauseItem.Text = relay?.Paused == true ? "Resume sharing" : "Pause sharing";
@@ -94,7 +94,7 @@ internal sealed partial class Dashboard : Form
                 SystemEvents.SessionSwitch += SessionChanged;
                 SystemEvents.PowerModeChanged += PowerChanged;
                 SystemEvents.UserPreferenceChanged += ColorsChanged;
-                RefreshSleep();
+                RefreshPower();
                 AutomaticWake();
             }
         };
@@ -117,6 +117,7 @@ internal sealed partial class Dashboard : Form
         View.AutoWake.IsChecked = wake?.Automatic == true;
         View.BootWake.IsChecked = wake?.Boot == true && wake.Automatic;
         View.SyncSleep.IsChecked = wake?.SyncSleep == true;
+        View.SyncShutdown.IsChecked = wake?.SyncShutdown == true;
         wakeAdapter = wake?.Adapter;
         View.Present(ScreenStep.Connect);
     }
@@ -249,7 +250,7 @@ internal sealed partial class Dashboard : Form
                 finally { saving = false; View.IsEnabled = true; }
             }
             View.Present(ScreenStep.Connect);
-            if (previous != wake) RefreshSleep();
+            if (previous != wake) RefreshPower();
             View.Settings.Focus();
         }
         else Stop();
@@ -374,7 +375,7 @@ internal sealed partial class Dashboard : Form
                 else relay.OfferAll(true);
             }
             UpdateState();
-            LinkSleep(peer, link.PowerKey);
+            LinkPower(peer, link.PowerKey);
             await relay.Listen(cancelSession.Token);
         }
         catch (Exception ex)
@@ -414,15 +415,16 @@ internal sealed partial class Dashboard : Form
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
         if (saving && e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; return; }
-        exiting = true; Stop(); Save();
+        // A session query can still be cancelled by another program.
+        if (e.CloseReason != CloseReason.WindowsShutDown) { exiting = true; Stop(); Save(); }
         base.OnFormClosing(e);
     }
     protected override void Dispose(bool disposing)
     {
         if (disposing)
         {
-            sleepGeneration++;
-            sleep?.Dispose();
+            powerGeneration++;
+            powerLink?.Dispose();
             SystemEvents.SessionSwitch -= SessionChanged;
             SystemEvents.PowerModeChanged -= PowerChanged;
             SystemEvents.UserPreferenceChanged -= ColorsChanged;

@@ -154,7 +154,7 @@
                             </CheckBox>
                         </StackPanel>
                     </Border>
-                    <TextBlock FontWeight="SemiBold" Margin="0,20,0,8" Text="Wake-on-LAN and sleep"/>
+                    <TextBlock FontWeight="SemiBold" Margin="0,20,0,8" Text="Power sync"/>
                     <Border Style="{StaticResource Group}">
                         <StackPanel>
                             <StackPanel Margin="15,13">
@@ -195,9 +195,16 @@
                                 <StackPanel>
                                     <TextBlock Text="Sleep together when idle"/>
                                     <TextBlock Style="{StaticResource Note}" Margin="0,2,0,0" Text="Follow the other PC into sleep after one minute without input. Fullscreen apps prevent this."/>
-                                    <TextBlock x:Name="SleepHint" Style="{StaticResource Note}" Margin="0,5,0,0"/>
                                 </StackPanel>
                             </CheckBox>
+                            <Border Style="{StaticResource Separator}" Margin="44,0,14,0"/>
+                            <CheckBox x:Name="SyncShutdown" Tag="&#xE7E8;" AutomationProperties.Name="Shut down together">
+                                <StackPanel>
+                                    <TextBlock Text="Shut down together"/>
+                                    <TextBlock Style="{StaticResource Note}" Margin="0,2,0,0" Text="Follow a Windows shutdown after 30 seconds. Move the mouse or press a key to cancel. Fullscreen apps block shutdown."/>
+                                </StackPanel>
+                            </CheckBox>
+                            <TextBlock x:Name="SleepHint" Style="{StaticResource Note}" Margin="45,0,15,14"/>
                         </StackPanel>
                     </Border>
                 </StackPanel>

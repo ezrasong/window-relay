@@ -95,6 +95,14 @@ internal static class SelfTest
             !Follows(age: 20) && !Follows(age: -1) &&
             !ShutdownSignal.Confirmed(true, 0, default, now, now, "power off", "explorer.exe"),
             "Unrelated, echoed and stale shutdown events are ignored");
+        Check(Dashboard.ShutdownAllowed(5, 5, false, false, 30_000, 60_000) &&
+            !Dashboard.ShutdownAllowed(5, 6, false, false, 30_000, 60_000) &&
+            !Dashboard.ShutdownAllowed(5, 5, true, false, 30_000, 60_000) &&
+            !Dashboard.ShutdownAllowed(5, 5, false, true, 30_000, 60_000) &&
+            !Dashboard.ShutdownAllowed(5, 5, false, false, 36_000, 60_000) &&
+            !Dashboard.ShutdownAllowed(5, 5, false, false, 30_000, 59_999),
+            "Input, fullscreen, pause, stalled countdown and recent resume cancel shutdown");
+        Check(Dashboard.ShutdownArguments == "/s /t 0", "Shutdown never forces applications to close or uses a positive system timeout");
     }
     static async Task TestPowerSync()
     {
@@ -144,7 +152,12 @@ internal static class SelfTest
         powerA.Send(route, powerB.LocalPort, PowerAction.Shutdown);
         Check(await shutdown.Task.WaitAsync(TimeSpan.FromSeconds(2)) == PowerAction.Shutdown,
             "Signed shutdown request reaches the paired loopback listener without executing a shutdown");
-        foreach (var remote in new PowerPeer?[] { null, new(b.Local, "02-00-00-00-00-01"), b with { Actions = both } })
+        foreach (var (local, remote) in new (PowerPeer, PowerPeer?)[]
+        {
+            (a, null), (a, new(b.Local, "02-00-00-00-00-01")), (a, b with { Actions = both }),
+            (a with { Actions = PowerAction.Shutdown }, b with { Actions = PowerAction.Shutdown }),
+            (a with { Actions = both }, b with { Actions = both })
+        })
         {
             using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(6));
             var probe = new TcpListener(IPAddress.Loopback, 0);
@@ -152,10 +165,17 @@ internal static class SelfTest
             int port = ((IPEndPoint)probe.LocalEndpoint).Port;
             probe.Stop();
             var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            var host = Link.Pair(true, IPAddress.Loopback, _ => Task.FromResult(true), limit.Token, ready, port, a);
+            var host = Link.Pair(true, IPAddress.Loopback, _ => Task.FromResult(true), limit.Token, ready, port, local);
             await ready.Task.WaitAsync(limit.Token);
             using var join = await Link.Pair(false, IPAddress.Loopback, _ => Task.FromResult(true), limit.Token, null, port, remote);
             using var paired = await host;
+            if (local.Actions.HasFlag(PowerAction.Shutdown))
+            {
+                Check(paired.PowerKey is { Length: 32 } && paired.PowerKey.SequenceEqual(join.PowerKey!),
+                    local.Actions == both ? "Verified peers can link shutdown and sleep together" :
+                    "Verified peers can link shutdown alone");
+                continue;
+            }
             Check(join.PowerKey == null && paired.PowerKey == null, remote == null ?
                 "One-sided sleep opt-in cannot create a sleep key" : remote.Actions == both ?
                 "Power pairing requires matching shutdown permissions" : "An unrelated Ethernet peer cannot link sleep");
@@ -172,6 +192,15 @@ internal static class SelfTest
         other.Show();
         var a = form.View;
         var b = other.View;
+        var (warning, title, cancel) = form.ShutdownNotice();
+        warning.WindowStartupLocation = System.Windows.WindowStartupLocation.Manual;
+        warning.Left = warning.Top = -20000;
+        warning.ShowInTaskbar = false;
+        warning.Show();
+        Check(warning.IsVisible && !warning.ShowActivated && title.Text.Contains("30 seconds"),
+            "Shutdown warning shows the countdown without taking focus");
+        Press(cancel);
+        Check(!warning.IsVisible, "Keep this PC on closes the shutdown warning");
         void PressKey(System.Windows.UIElement element, System.Windows.Input.Key key)
         {
             var evt = new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice,
@@ -193,6 +222,8 @@ internal static class SelfTest
         a.WakeTarget.Text = "02:11:22:33:44:55";
         Check(a.SyncSleep.IsEnabled && a.SyncSleep.IsChecked != true, "Sleep sync needs opt-in even with a wake address");
         a.SyncSleep.IsChecked = true;
+        Check(a.SyncShutdown.IsEnabled && a.SyncShutdown.IsChecked != true, "Sleep sync leaves shutdown off");
+        a.SyncShutdown.IsChecked = true;
         a.AutoWake.IsChecked = true;
         Check(a.BootWake.IsEnabled && a.BootWake.IsChecked != true, "Boot wake needs separate opt-in");
         a.BootWake.IsChecked = true;
@@ -216,8 +247,9 @@ internal static class SelfTest
         form.AutomaticWake();
         Check(!a.WakeNow.IsVisible && !a.AutoWake.IsEnabled && a.Notice.Text == "" && !a.SyncSleep.IsEnabled &&
             a.SyncSleep.IsChecked != true, "Clearing the target disables automatic wake and sleep sync");
-        var saved = new Dashboard.Prefs("", "", 0, true, Wake: new("test", "02-11-22-33-44-55", true));
+        var saved = new Dashboard.Prefs("", "", 0, true, Wake: new("test", "02-11-22-33-44-55", true, SyncShutdown: true));
         form.LoadPrefs(System.Text.Json.JsonSerializer.Deserialize<Dashboard.Prefs>(System.Text.Json.JsonSerializer.Serialize(saved))!);
+        Check(a.SyncShutdown.IsChecked == true && a.SyncSleep.IsChecked != true, "Shutdown can be paired without sleep");
         form.AutomaticWake();
         Check(a.AutoWake.IsChecked == true && a.Notice.Text.Contains("request sent") && a.Step == ScreenStep.Connect,
             "A saved automatic wake target works after restart without a click");
@@ -311,9 +343,11 @@ internal static class SelfTest
         panel.AutoWake.IsChecked = true;
         panel.BootWake.IsChecked = true;
         panel.SyncSleep.IsChecked = true;
-        panel.SleepHint.Text = "Linked. Sleep sync stays active after window sharing ends.";
+        panel.SyncShutdown.IsChecked = true;
+        panel.SleepHint.Text = "Linked. Power sync stays active after window sharing ends.";
         panel.Scroll.ScrollToEnd();
-        panel.Render(prefix + "-wake.png", 1, 528, 722);
+        panel.Render(prefix + "-wake.png", 1, 528, 794);
+        panel.SyncShutdown.IsChecked = false;
         panel.SyncSleep.IsChecked = false;
         panel.Present(ScreenStep.Connect);
         panel.Render(prefix + "-wake-home.png", 1, 440, 424);
