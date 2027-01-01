@@ -315,6 +315,29 @@ internal static class SelfTest
         await Task.Delay(180);
         Check(Windows.Bounds(sample.Handle).Width > 100, "Synthetic test window created");
         Check(Windows.Identify(sample.Handle, []) == null, "Relay cannot share itself");
+        if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 26100))
+        {
+            using var popup = new Form
+            {
+                ShowInTaskbar = false, StartPosition = FormStartPosition.Manual,
+                FormBorderStyle = FormBorderStyle.FixedToolWindow, BackColor = Color.Red,
+                Bounds = new Rectangle(sample.Left + 25, sample.Top + 10, sample.Width - 50, sample.Height - 20)
+            };
+            popup.Show(sample);
+            await Task.Delay(180);
+            var secondary = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var withMenus = new Capture(sample.Handle, () => true, bytes =>
+            {
+                using var stream = new MemoryStream(bytes);
+                using var shot = new Bitmap(stream);
+                var pixel = shot.GetPixel(shot.Width / 2, shot.Height / 2);
+                if (pixel.R > 180 && pixel.G < 80) secondary.TrySetResult();
+                return Task.CompletedTask;
+            }, s => secondary.TrySetException(new Exception(s)), popups: true);
+            Check(withMenus.IncludesPopups, "Optional popup capture enabled");
+            await secondary.Task.WaitAsync(TimeSpan.FromSeconds(4));
+            Check(true, "An owned popup is included in the shared image");
+        }
         var first = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
         using (var capture = new Capture(sample.Handle, () => true, bytes => { first.TrySetResult(bytes); return Task.CompletedTask; },
             msg => first.TrySetException(new Exception(msg))))

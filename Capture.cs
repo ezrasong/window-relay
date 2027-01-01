@@ -70,6 +70,7 @@ internal sealed class Capture : IDisposable
     nint encoder;
     bool software;
     int pending;
+    public bool IncludesPopups { get; }
     internal string? FallbackReason { get; private set; }
     Task? pump;
     internal void Acknowledge()
@@ -79,7 +80,7 @@ internal sealed class Capture : IDisposable
     readonly CancellationTokenSource stop = new();
     int disposed;
     long next;
-    public Capture(nint hwnd, Func<bool> permitted, Func<byte[], Task> send, Action<string> end, int frameRate = 0, bool flowControl = false)
+    public Capture(nint hwnd, Func<bool> permitted, Func<byte[], Task> send, Action<string> end, int frameRate = 0, bool flowControl = false, bool popups = false)
     {
         this.permitted = permitted; this.send = send; this.end = end;
         fps = Video.Rate(frameRate);
@@ -94,6 +95,7 @@ internal sealed class Capture : IDisposable
             pool = Direct3D11CaptureFramePool.CreateFreeThreaded(device, DirectXPixelFormat.B8G8R8A8UIntNormalized, 2, size);
             session = pool.CreateCaptureSession(item);
             session.IsCursorCaptureEnabled = false;
+            IncludesPopups = popups && EnablePopups();
             SetUpdateInterval();
             pool.FrameArrived += OnFrame;
             item.Closed += OnClosed;
@@ -101,6 +103,20 @@ internal sealed class Capture : IDisposable
             pump = Task.Run(Pump);
         }
         catch { Dispose(); throw; }
+    }
+
+    // IGraphicsCaptureSession6.IncludeSecondaryWindows, Windows 11 24H2+.
+    // Query the optional API at runtime to keep Windows 10 compatibility.
+    unsafe bool EnablePopups()
+    {
+        var iid = new Guid("d7419236-be20-5e9f-bcd6-c4e98fd6afdc");
+        if (Marshal.QueryInterface(((IWinRTObject)session).NativeObject.ThisPtr, ref iid, out var ptr) < 0) return false;
+        try
+        {
+            var put = (delegate* unmanaged[Stdcall]<nint, byte, int>)(*(nint**)ptr)[7];
+            return put(ptr, 1) >= 0;
+        }
+        finally { Marshal.Release(ptr); }
     }
 
     // IGraphicsCaptureSession5 is optional on Windows 10. Request updates
