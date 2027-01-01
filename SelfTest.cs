@@ -24,6 +24,7 @@ internal static class SelfTest
             try
             {
                 TestWakeLan();
+                TestShutdownSignal();
                 await TestPowerSync();
                 await Tests();
                 if (fixtures) await AppTests.Run(report, Path.GetDirectoryName(Path.GetFullPath(resultPath))!);
@@ -79,6 +80,21 @@ internal static class SelfTest
         var sender = new IPEndPoint(IPAddress.Any, 0);
         Check(receiver.Receive(ref sender).SequenceEqual(WakeLan.Packet(mac)) && sender.Address.Equals(route.Local),
             "Wake sends one complete datagram from the selected adapter on loopback");
+    }
+    static void TestShutdownSignal()
+    {
+        DateTime now = DateTime.UtcNow;
+        bool Follows(string type = "power off", string process = "StartMenuExperienceHost.exe (PC)",
+            bool ending = true, int flags = 0, int age = 2) =>
+            ShutdownSignal.Confirmed(ending, flags, now.AddSeconds(-1), now, now.AddSeconds(-age), type, process);
+        Check(Follows() && Follows(process: @"System32\winlogon.exe (PC)"), "Confirmed Windows power off can sync");
+        Check(!Follows("restart") && !Follows("unknown") && !Follows(ending: false) &&
+            !Follows(flags: int.MinValue) && !Follows(flags: 1) && !Follows(flags: 0x40000000),
+            "Restarts, sign-outs, app servicing and cancelled shutdowns do not sync");
+        Check(!Follows(process: "shutdown.exe") && !Follows(process: "TrustedInstaller.exe") &&
+            !Follows(age: 20) && !Follows(age: -1) &&
+            !ShutdownSignal.Confirmed(true, 0, default, now, now, "power off", "explorer.exe"),
+            "Unrelated, echoed and stale shutdown events are ignored");
     }
     static async Task TestPowerSync()
     {
