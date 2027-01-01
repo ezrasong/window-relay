@@ -112,7 +112,7 @@ internal sealed partial class Dashboard
             }
         }
         suspending = true;
-        Stop();
+        Stop(system: true);
     }
 
     void Resumed()
@@ -124,6 +124,7 @@ internal sealed partial class Dashboard
         following = false;
         if (powerLink?.Error != null) RefreshPower();
         AutomaticWake();
+        ScheduleReconnect(1000);
     }
 
     async void FollowSleep()

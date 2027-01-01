@@ -55,6 +55,7 @@ internal sealed partial class Dashboard : Form
         View.Next += Advance;
         View.Cancel += CancelOrBack;
         WireWake();
+        SetupReconnect();
         View.OpenSettings += () => { View.Present(ScreenStep.Options); SelectWakeAdapter(false); PowerStatus(); };
         View.PickAddress += () => Networks(true);
         View.Reload += Scan;
@@ -70,7 +71,12 @@ internal sealed partial class Dashboard : Form
             powerGeneration++;
         });
         var returnItem = menu.Items.Add("Return window", null, (_, _) => Return());
-        var pauseItem = menu.Items.Add("Pause sharing", null, (_, _) => relay?.Pause(!relay.Paused));
+        var pauseItem = menu.Items.Add("Pause sharing", null, (_, _) =>
+        {
+            if (relay == null) return;
+            relay.Pause(!relay.Paused);
+            holdReconnect = relay.Paused;
+        });
         var leaveItem = menu.Items.Add("Disconnect", null, (_, _) => Stop());
         menu.Opening += (_, _) =>
         {
@@ -96,6 +102,7 @@ internal sealed partial class Dashboard : Form
                 SystemEvents.UserPreferenceChanged += ColorsChanged;
                 RefreshPower();
                 AutomaticWake();
+                ScheduleReconnect();
             }
         };
     }
@@ -119,6 +126,7 @@ internal sealed partial class Dashboard : Form
         View.SyncSleep.IsChecked = wake?.SyncSleep == true;
         View.SyncShutdown.IsChecked = wake?.SyncShutdown == true;
         wakeAdapter = wake?.Adapter;
+        settingsLoaded = p.Denied != null;
         View.Present(ScreenStep.Connect);
     }
     internal string[] Blocked()
@@ -143,6 +151,7 @@ internal sealed partial class Dashboard : Form
             var p = new Prefs(View.Peer.Text.Trim(), string.Join(", ", Blocked()), (int)View.Side,
                 View.Park.IsChecked == true, View.Only, !View.Hosting, View.FrameRate, View.PinCpu.IsChecked == true, wake);
             File.WriteAllText(path, JsonSerializer.Serialize(p));
+            settingsLoaded = true;
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -165,7 +174,16 @@ internal sealed partial class Dashboard : Form
     }
     void SessionChanged(object sender, SessionSwitchEventArgs e)
     {
-        if (e.Reason is SessionSwitchReason.SessionLock or SessionSwitchReason.ConsoleDisconnect) Stop();
+        if (e.Reason is SessionSwitchReason.SessionLock or SessionSwitchReason.ConsoleDisconnect or SessionSwitchReason.RemoteDisconnect)
+        {
+            locked = true;
+            Stop(system: true);
+        }
+        else if (e.Reason is SessionSwitchReason.SessionUnlock or SessionSwitchReason.ConsoleConnect or SessionSwitchReason.RemoteConnect)
+        {
+            locked = false;
+            ScheduleReconnect(600);
+        }
     }
     void PowerChanged(object sender, PowerModeChangedEventArgs e)
     {
@@ -224,13 +242,13 @@ internal sealed partial class Dashboard : Form
             if (!preview)
             {
                 bool changed = BootChanged(previous, wake);
-                bool signIn = wake?.Automatic == true || previous?.Automatic == true;
+                bool signIn = remembered != null || wake?.Automatic == true || previous?.Automatic == true;
                 saving = true;
                 View.IsEnabled = false;
                 try
                 {
                     if (!Save()) { wake = previous; return; }
-                    if (signIn) UpdateSignIn(wake?.Automatic == true);
+                    if (signIn) UpdateSignIn(remembered != null || wake?.Automatic == true);
                     if (changed) await BootWake.Update(wake);
                 }
                 catch (Exception e) when (e is UnauthorizedAccessException or IOException or System.Security.SecurityException
@@ -240,7 +258,7 @@ internal sealed partial class Dashboard : Form
                     Save();
                     if (signIn)
                     {
-                        try { UpdateSignIn(previous?.Automatic == true); }
+                        try { UpdateSignIn(remembered != null || previous?.Automatic == true); }
                         catch (Exception) { WakeFeedback("Check Window Relay in Windows Startup Apps. Couldn’t restore sign-in settings.", true); return; }
                     }
                     WakeFeedback(changed ? "Boot task unchanged. Approve the administrator prompt or undo the change." :
@@ -256,8 +274,10 @@ internal sealed partial class Dashboard : Form
         else Stop();
     }
     void Return() { relay?.Recall(); relay?.ReturnViewer(); }
-    void Stop()
+    void Stop(bool system = false)
     {
+        reconnectGeneration++;
+        if (!system) holdReconnect = true;
         confirmation?.TrySetResult(false);
         session?.Cancel();
         relay?.Close();
@@ -343,7 +363,7 @@ internal sealed partial class Dashboard : Form
         }
         if (!CheckBlocklist()) return;
         if (preview) return;
-        Save();
+        if (!Save()) return;
         await RunSession(server, ip, Link.Port);
     }
     internal Task RunTestPeer(bool server, int port, TaskCompletionSource? ready = null)
@@ -351,17 +371,28 @@ internal sealed partial class Dashboard : Form
         if (!preview || !View.Only) throw new InvalidOperationException("Only test receive-only previews on loopback.");
         return RunSession(server, IPAddress.Loopback, port, ready);
     }
-    async Task RunSession(bool server, IPAddress ip, int port, TaskCompletionSource? ready = null)
+    internal Task TestReconnect(int port, TaskCompletionSource? ready = null)
+    {
+        if (!preview || remembered is not { ReceiveOnly: true } pc || session != null) throw new InvalidOperationException();
+        return RunSession(pc.Hosting, IPAddress.Loopback, port, ready, pc);
+    }
+    async Task RunSession(bool server, IPAddress ip, int port, TaskCompletionSource? ready = null, RememberedPC? automatic = null)
     {
         using var cancelSession = new CancellationTokenSource();
         session = cancelSession;
+        reconnecting = automatic != null;
+        bool retry = false;
         string reason = "The other PC disconnected.";
         try
         {
             View.Present(ScreenStep.Pairing);
-            var peer = SelectedPeer();
-            using var link = await Link.Pair(server, ip, Confirm, cancelSession.Token, ready, port, peer);
+            var peer = automatic == null ? SelectedPeer() : null;
+            using var link = automatic == null
+                ? await Link.Pair(server, ip, Confirm, cancelSession.Token, ready, port, peer, () => View.Remember.IsChecked == true)
+                : await WaitForPC(automatic, ip, port, ready, cancelSession.Token);
             if (cancelSession.IsCancellationRequested || exiting) return;
+            reconnecting = false;
+            if (automatic != null) RestoreAccess(automatic);
             View.RemoteIp = link.PeerAddress;
             using var scheduling = View.Only && !preview ? new ReceiverScheduling(View.PinCpu.IsChecked == true) : null;
             var blocked = Blocked();
@@ -376,12 +407,18 @@ internal sealed partial class Dashboard : Form
             }
             UpdateState();
             LinkPower(peer, link.PowerKey);
+            if (link.Approved != null) RememberPC(link.Approved, server, ip);
+            retry = automatic != null || link.Approved != null && remembered?.Trust == link.Approved;
             await relay.Listen(cancelSession.Token);
         }
         catch (Exception ex)
         {
             reason = ex switch
             {
+                System.Security.Authentication.AuthenticationException when automatic != null =>
+                    "Couldn’t verify the remembered PC. Check the host address and pair both PCs again.",
+                IOException when relay == null && ex.Message.Contains("Remember this PC") => ex.Message,
+                IOException when automatic != null && relay == null => "Reconnect interrupted. Check both PCs and try again.",
                 OperationCanceledException => "Pairing timed out. Start a new session on both PCs.",
                 SocketException { SocketErrorCode: SocketError.AddressAlreadyInUse } => "Another session is using this address. Close it and try again.",
                 SocketException when !server => "Can’t reach the host. Check the address and make sure it’s waiting for you.",
@@ -394,13 +431,16 @@ internal sealed partial class Dashboard : Form
         finally
         {
             relay?.Close(); relay = null; session = null; confirmation = null;
+            reconnecting = false;
             if (!exiting)
             {
+                View.Remember.IsChecked = View.RestoreAccess.IsChecked = false;
                 View.Input.IsChecked = View.Switcher.IsChecked = View.BrowserMenus.IsChecked = false;
                 View.UpdateChoices([]);
                 View.Codes("\n");
                 View.Present(ScreenStep.Connect);
                 if (!cancelSession.IsCancellationRequested) View.Feedback(reason, true);
+                if (retry && !cancelSession.IsCancellationRequested) ScheduleReconnect(1500);
             }
         }
     }
@@ -416,7 +456,7 @@ internal sealed partial class Dashboard : Form
     {
         if (saving && e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; return; }
         // A session query can still be cancelled by another program.
-        if (e.CloseReason != CloseReason.WindowsShutDown) { exiting = true; Stop(); Save(); }
+        if (e.CloseReason != CloseReason.WindowsShutDown) { exiting = true; Stop(); if (settingsLoaded) Save(); }
         base.OnFormClosing(e);
     }
     protected override void Dispose(bool disposing)

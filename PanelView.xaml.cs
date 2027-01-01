@@ -58,6 +58,20 @@ public partial class PanelView : Ui.UserControl
         Secondary.Click += (_, _) => Cancel?.Invoke();
         Back.Click += (_, _) => Cancel?.Invoke();
         Settings.Click += (_, _) => OpenSettings?.Invoke();
+        Remember.Checked += (_, _) =>
+        {
+            bool tab = Switcher.IsChecked == true;
+            Show(RestoreOptions, tab || AllowInput);
+            RestoreHint.Text = (tab, AllowInput) switch
+            {
+                (true, true) => "Let the other PC open and control any eligible window through Alt+Tab on future connections.",
+                (true, false) when Only => "Show the other PC’s windows in Alt+Tab on future connections.",
+                (true, false) => "Let the other PC open eligible windows through Alt+Tab on future connections.",
+                _ => "Let the other PC control windows you share on future connections."
+            };
+            RestoreOptions.Dispatcher.BeginInvoke(() => { if (RestoreOptions.IsVisible) RestoreOptions.BringIntoView(); });
+        };
+        Remember.Unchecked += (_, _) => { RestoreAccess.IsChecked = false; Show(RestoreOptions, false); };
         Address.Click += (_, _) => PickAddress?.Invoke();
         Refresh.Click += (_, _) => Reload?.Invoke();
         Copy.Click += (_, _) => CopyAddress();
@@ -277,6 +291,7 @@ public partial class PanelView : Ui.UserControl
                 PairHelp.Text = verifying ? "If the codes differ, cancel and start again." : "Both PCs will show a pair of codes when they connect.";
                 Primary.Content = "Cancel"; break;
             case ScreenStep.Verify:
+                Remember.IsChecked = RestoreAccess.IsChecked = false;
                 Heading.Text = "Verify both PCs";
                 Hint.Text = "Compare both rows on the two screens. If any group differs, decline the connection.";
                 Permission.Text = Only ? "This PC will only receive windows." : AllowInput ?

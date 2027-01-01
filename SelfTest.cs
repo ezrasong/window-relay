@@ -28,7 +28,11 @@ internal static class SelfTest
                 await TestPowerSync();
                 await TestRememberedPC();
                 await Tests();
-                if (fixtures) await AppTests.Run(report, Path.GetDirectoryName(Path.GetFullPath(resultPath))!);
+                if (fixtures)
+                {
+                    Check(Dashboard.Interactive(), "Reconnect recognizes the unlocked Windows desktop");
+                    await AppTests.Run(report, Path.GetDirectoryName(Path.GetFullPath(resultPath))!);
+                }
                 using var form = new Dashboard(true) { StartPosition = FormStartPosition.Manual, Location = new Point(-20000, -20000), ShowInTaskbar = false };
                 form.Show();
                 await Task.Delay(140);
@@ -338,6 +342,9 @@ internal static class SelfTest
         await Until(ScreenStep.Verify);
         Check(a.HostCode.Text.Length == 29 && a.HostCode.Text == b.HostCode.Text &&
               a.JoinCode.Text == b.JoinCode.Text && a.JoinCode.Text != a.HostCode.Text, "Both dashboards display matching TLS fingerprints");
+        Check(a.Remember.IsChecked != true && b.Remember.IsChecked != true, "Remembering a PC starts off on both sides");
+        a.Remember.IsChecked = b.Remember.IsChecked = true;
+        a.RestoreAccess.IsChecked = true;
         Press(a.Primary);
         Check(a.Step == ScreenStep.Waiting && b.Step == ScreenStep.Verify, "Peer must independently approve");
         Press(b.Primary);
@@ -347,6 +354,23 @@ internal static class SelfTest
         await Task.WhenAll(hosting, joining).WaitAsync(timeout.Token);
         Check(a.Step == ScreenStep.Connect && b.Step == ScreenStep.Connect && a.HostCode.Text == "" &&
               !a.AllowInput && !b.AllowInput && a.Switcher.IsChecked == false && b.Switcher.IsChecked == false, "Disconnect clears the session and returns both dashboards");
+        Check(a.SavedPair.IsVisible && b.SavedPair.IsVisible, "Both dashboards show the remembered connection");
+        joining = other.TestReconnect(port);
+        await Task.Delay(150, timeout.Token);
+        hosting = form.TestReconnect(port);
+        await Until(ScreenStep.Receive);
+        Check(a.HostCode.Text == "" && b.JoinCode.Text == "" && !a.AllowInput && !b.AllowInput &&
+            a.Switcher.IsChecked == true && b.Switcher.IsChecked == false,
+            "Late host reconnects without codes and restores only expressly saved permissions");
+        Press(b.Primary);
+        await Task.WhenAll(hosting, joining).WaitAsync(timeout.Token);
+        hosting = form.TestReconnect(port);
+        Press(a.Primary);
+        await hosting.WaitAsync(timeout.Token);
+        Check(a.Step == ScreenStep.Connect && a.SavedPair.IsVisible, "Cancelling reconnect leaves the saved PC available");
+        Press(a.Forget);
+        Press(b.Forget);
+        Check(!a.SavedPair.IsVisible && !b.SavedPair.IsVisible, "Forget removes automatic pairing");
     }
 
     static void TestPanel(Dashboard form, string resultPath)
@@ -403,6 +427,13 @@ internal static class SelfTest
         panel.Present(ScreenStep.Pairing);
         panel.Render(prefix + "-pending.png", 1);
         panel.Codes("0123456789ABCDEF01234567\nABCDEF0123456789ABCDEF01");
+        panel.Switcher.IsChecked = true;
+        panel.Input.IsChecked = true;
+        panel.Present(ScreenStep.Verify);
+        panel.Remember.IsChecked = true;
+        panel.RestoreAccess.IsChecked = true;
+        panel.Render(prefix + "-remember.png", 1, 528, 672);
+        panel.Remember.IsChecked = panel.Switcher.IsChecked = panel.Input.IsChecked = false;
         panel.Present(ScreenStep.Verify);
         Check(panel.HostCode.Text == "0123 4567 89AB CDEF 0123 4567" && panel.JoinCode.Text == "ABCD EF01 2345 6789 ABCD EF01", "Full comparison codes grouped, no truncation");
         panel.Theme(true);

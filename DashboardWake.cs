@@ -181,7 +181,7 @@ internal sealed partial class Dashboard
         for (int attempt = 0; attempt <= 10; attempt++)
         {
             if (attempt != 0) await Task.Delay(2000);
-            if (exiting || IsDisposed || generation != wakeGeneration || session != null) return;
+            if (exiting || IsDisposed || generation != wakeGeneration || session != null && !reconnecting) return;
             if (TryWake(target, attempt == 10)) return;
         }
     }

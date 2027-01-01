@@ -10,6 +10,8 @@ fixture-*/
 *.user
 *.log
 *.pfx
+*.pair
+*.pair.tmp
 *.key
 *.pem
 .env

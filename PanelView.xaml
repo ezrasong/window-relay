@@ -33,6 +33,16 @@
                 </DockPanel>
                 <TextBlock x:Name="Hint" Foreground="{DynamicResource Secondary}" LineHeight="20" Margin="0,0,0,21"/>
                 <StackPanel x:Name="ConnectPage">
+                    <Border x:Name="SavedPair" Visibility="Collapsed" Style="{StaticResource Group}" Padding="12" Margin="0,0,0,16">
+                        <DockPanel>
+                            <Button x:Name="Reconnect" DockPanel.Dock="Right" Content="Reconnect" VerticalAlignment="Center"/>
+                            <Button x:Name="Forget" DockPanel.Dock="Right" Content="Forget" Style="{StaticResource Quiet}" Margin="4,0" VerticalAlignment="Center"/>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="Remembered PC" FontWeight="SemiBold"/>
+                                <TextBlock x:Name="SavedAddress" Style="{StaticResource Note}"/>
+                            </StackPanel>
+                        </DockPanel>
+                    </Border>
                     <Border Background="{DynamicResource Track}" CornerRadius="8" Padding="3">
                         <UniformGrid Columns="2" KeyboardNavigation.TabNavigation="Once">
                             <RadioButton x:Name="Host" GroupName="Role" IsChecked="True" Content="Host"/>
@@ -180,7 +190,7 @@
                             <CheckBox x:Name="AutoWake" Tag="&#xE7E8;" AutomationProperties.Name="Wake the other PC automatically">
                                 <StackPanel>
                                     <TextBlock Text="Wake the other PC automatically"/>
-                                    <TextBlock Style="{StaticResource Note}" Margin="0,2,0,0" Text="Start Window Relay in the tray at Windows sign-in. Send a wake request at launch and on resume. Pairing still needs approval."/>
+                                    <TextBlock Style="{StaticResource Note}" Margin="0,2,0,0" Text="Start Window Relay in the tray at Windows sign-in. Send a wake request at launch and on resume. New PCs require approval."/>
                                 </StackPanel>
                             </CheckBox>
                             <Border Style="{StaticResource Separator}" Margin="44,0,14,0"/>
@@ -269,6 +279,25 @@
                         </StackPanel>
                     </Border>
                     <TextBlock x:Name="Permission" Margin="0,18,0,0"/>
+                    <Border Style="{StaticResource Group}" Margin="0,16,0,0">
+                        <StackPanel>
+                            <CheckBox x:Name="Remember" Tag="&#xE77B;" AutomationProperties.Name="Remember this PC">
+                                <StackPanel>
+                                    <TextBlock Text="Remember this PC"/>
+                                    <TextBlock Style="{StaticResource Note}" Margin="0,2,0,0" Text="Turn on for both PCs to reconnect at sign-in and unlock. This replaces any previously saved PC."/>
+                                </StackPanel>
+                            </CheckBox>
+                            <StackPanel x:Name="RestoreOptions" Visibility="Collapsed">
+                                <Border Style="{StaticResource Separator}" Margin="44,0,14,0"/>
+                                <CheckBox x:Name="RestoreAccess" Tag="&#xE72E;" AutomationProperties.Name="Remember sharing permissions">
+                                    <StackPanel>
+                                        <TextBlock Text="Remember sharing permissions"/>
+                                        <TextBlock x:Name="RestoreHint" Style="{StaticResource Note}" Margin="0,2,0,0"/>
+                                    </StackPanel>
+                                </CheckBox>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
                 </StackPanel>
                 <Border x:Name="PageInbox" Style="{StaticResource Group}" Visibility="Collapsed" Margin="0,0,0,14" Padding="14,10">
                     <DockPanel>
