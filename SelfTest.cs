@@ -321,8 +321,10 @@ internal static class SelfTest
         {
             using var popup = new Form
             {
-                ShowInTaskbar = false, StartPosition = FormStartPosition.Manual,
-                FormBorderStyle = FormBorderStyle.FixedToolWindow, BackColor = Color.Red,
+                ShowInTaskbar = false,
+                StartPosition = FormStartPosition.Manual,
+                FormBorderStyle = FormBorderStyle.FixedToolWindow,
+                BackColor = Color.Red,
                 Bounds = new Rectangle(sample.Left + 25, sample.Top + 10, sample.Width - 50, sample.Height - 20)
             };
             popup.Show(sample);

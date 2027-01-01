@@ -38,7 +38,10 @@ internal readonly record struct ActionData(ActionCode Code, int X = 0, int Y = 0
             if (command != 0) return PostMessage(w, 0x111, command, 0);
             int appCommand = action switch
             {
-                BrowserAction.Back => 1, BrowserAction.Forward => 2, BrowserAction.Reload => 3, _ => 0
+                BrowserAction.Back => 1,
+                BrowserAction.Forward => 2,
+                BrowserAction.Reload => 3,
+                _ => 0
             };
             return appCommand != 0 && PostMessage(w, 0x319, w, appCommand << 16);
         }
