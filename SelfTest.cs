@@ -42,6 +42,8 @@ internal static class SelfTest
     }
     static void TestWakeLan()
     {
+        Check(Dashboard.SignInCommand(@"D:\Apps\Window Relay\WindowRelay.exe") ==
+            "\"D:\\Apps\\Window Relay\\WindowRelay.exe\" --tray", "Sign-in launches the quoted executable in the tray");
         const string mac = "02-1A-2B-3C-4D-5E";
         Check(WakeLan.Normalize("02:1a:2b:3c:4d:5e") == mac && WakeLan.Normalize(" 021a2b3c4d5e ") == mac,
             "Wake accepts Windows, colon and plain MAC formats");
@@ -113,6 +115,14 @@ internal static class SelfTest
         Press(a.Back);
         form.AutomaticWake();
         Check(!a.WakeNow.IsVisible && !a.AutoWake.IsEnabled && a.Notice.Text == "", "Clearing the target disables automatic wake");
+        var saved = new Dashboard.Prefs("", "", 0, true, Wake: new("test", "02-11-22-33-44-55", true));
+        form.LoadPrefs(System.Text.Json.JsonSerializer.Deserialize<Dashboard.Prefs>(System.Text.Json.JsonSerializer.Serialize(saved))!);
+        form.AutomaticWake();
+        Check(a.AutoWake.IsChecked == true && a.Notice.Text.Contains("request sent") && a.Step == ScreenStep.Connect,
+            "A saved automatic wake target works after restart without a click");
+        form.LoadPrefs(new("", "", 0, true));
+        form.AutomaticWake();
+        Check(a.AutoWake.IsChecked == false && !a.WakeNow.IsVisible && a.Notice.Text == "", "Older settings leave startup wake off");
         Check(a.Step == ScreenStep.Connect, "Back restores connection controls");
         a.Receive.IsChecked = true;
         b.Join.IsChecked = true;

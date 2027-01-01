@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Windows;
+using Microsoft.Win32;
 using Ui = System.Windows.Controls;
 
 namespace WindowRelay;
@@ -12,6 +13,19 @@ internal sealed partial class Dashboard
     WakeSettings? wake;
     string? wakeAdapter;
     int wakeGeneration;
+
+    internal static string SignInCommand(string path) => $"\"{path}\" --tray";
+
+    static void UpdateSignIn(bool enabled)
+    {
+        const string key = @"Software\Microsoft\Windows\CurrentVersion\Run";
+        const string name = "WindowRelayWake";
+        using var run = Registry.CurrentUser.CreateSubKey(key);
+        if (!enabled) { run.DeleteValue(name, false); return; }
+        string command = SignInCommand(System.Windows.Forms.Application.ExecutablePath);
+        if (command.Length > 260) throw new IOException("Startup command too long.");
+        run.SetValue(name, command, RegistryValueKind.String);
+    }
 
     void WireWake()
     {

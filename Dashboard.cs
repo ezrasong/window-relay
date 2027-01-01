@@ -123,18 +123,22 @@ internal sealed partial class Dashboard : Form
         View.Blocklist.Focus();
         return false;
     }
-    void Save()
+    bool Save()
     {
-        if (preview) return;
+        if (preview) return true;
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             var p = new Prefs(View.Peer.Text.Trim(), string.Join(", ", Blocked()), (int)View.Side,
                 View.Park.IsChecked == true, View.Only, !View.Hosting, View.FrameRate, View.PinCpu.IsChecked == true, wake);
             File.WriteAllText(path, JsonSerializer.Serialize(p));
+            return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        { if (!exiting) View.Feedback("Couldn’t save settings. Changes apply until you close the app.", true); }
+        {
+            if (!exiting) View.Feedback("Couldn’t save settings. Changes apply until you close the app.", true);
+            return false;
+        }
     }
 
     void ApplyTheme()
@@ -157,7 +161,8 @@ internal sealed partial class Dashboard : Form
         if (e.Mode == PowerModes.Suspend) { wakeGeneration++; Stop(); }
         else if (e.Mode == PowerModes.Resume) AutomaticWake();
     }
-    void Reveal() { Show(); WindowState = FormWindowState.Normal; Activate(); tray.Visible = false; }
+    internal void StartInTray() { tray.Visible = true; Hide(); }
+    void Reveal() { ShowInTaskbar = true; Show(); WindowState = FormWindowState.Normal; Activate(); tray.Visible = false; }
 
     void Networks(bool menu)
     {
@@ -201,9 +206,21 @@ internal sealed partial class Dashboard : Form
     {
         if (View.Step == ScreenStep.Options)
         {
+            var previous = wake;
             if (!CheckBlocklist() || !ApplyWake()) return;
+            if (!Save()) { wake = previous; return; }
+            if (!preview && (wake?.Automatic == true || previous?.Automatic == true))
+            {
+                try { UpdateSignIn(wake?.Automatic == true); }
+                catch (Exception e) when (e is UnauthorizedAccessException or IOException or System.Security.SecurityException)
+                {
+                    wake = previous;
+                    Save();
+                    WakeFeedback("Couldn’t change Windows startup. Check permissions and the app location.", true);
+                    return;
+                }
+            }
             View.Present(ScreenStep.Connect);
-            Save();
             View.Settings.Focus();
         }
         else Stop();

@@ -16,6 +16,13 @@ static class Program
             Environment.ExitCode = SelfTest.Run(args[1], args[0] == "--app-test");
             return;
         }
-        Application.Run(new Dashboard());
+        using var dashboard = new Dashboard();
+        if (args is ["--tray"])
+        {
+            dashboard.ShowInTaskbar = false;
+            dashboard.WindowState = FormWindowState.Minimized;
+            dashboard.Shown += (_, _) => dashboard.StartInTray();
+        }
+        Application.Run(dashboard);
     }
 }

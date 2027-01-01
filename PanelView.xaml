@@ -170,7 +170,7 @@
                                 </Button>
                                 <TextBlock Margin="0,14,0,0" Text="Other PC’s Ethernet address (MAC)"/>
                                 <DockPanel Margin="0,7,0,0">
-                                    <Button x:Name="WakeTest" DockPanel.Dock="Right" Margin="8,0,0,0" Content="Wake PC"/>
+                                    <Button x:Name="WakeTest" DockPanel.Dock="Right" Margin="8,0,0,0" Content="Test wake"/>
                                     <TextBox x:Name="WakeTarget" FontFamily="Consolas" AutomationProperties.Name="Other PC’s Ethernet MAC address"/>
                                 </DockPanel>
                                 <TextBlock Style="{StaticResource Note}" Margin="0,7,0,0" Text="Use the address shown here on the other PC. Clear the field to remove it. Both PCs need the same wired network."/>
@@ -180,7 +180,7 @@
                             <CheckBox x:Name="AutoWake" Tag="&#xE7E8;" AutomationProperties.Name="Wake the other PC automatically">
                                 <StackPanel>
                                     <TextBlock Text="Wake the other PC automatically"/>
-                                    <TextBlock Style="{StaticResource Note}" Margin="0,2,0,0" Text="Send a request when Window Relay opens or this PC resumes from sleep. Pairing still needs approval."/>
+                                    <TextBlock Style="{StaticResource Note}" Margin="0,2,0,0" Text="Start Window Relay in the tray at Windows sign-in. Send a wake request at launch and on resume. Pairing still needs approval."/>
                                 </StackPanel>
                             </CheckBox>
                         </StackPanel>
