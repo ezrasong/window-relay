@@ -148,6 +148,19 @@ internal static class Windows
             (long)rect.Width * rect.Height <= 18_000_000 && !Screen.AllScreens.Any(s => Covers(rect, s.Bounds));
     }
 
+    internal static bool ResizeFrame(WindowKey key, Size target)
+    {
+        if (!Eligible(key) || IsZoomed(key.Handle) || (Style(key.Handle, -16) & 0x40000) == 0 ||
+            target.Width is < 240 or > 8192 || target.Height is < 120 or > 8192) return false;
+        var outer = Bounds(key.Handle);
+        var frame = Frame(key.Handle);
+        double scale = Math.Min(1, Math.Min(1920d / target.Width, 1200d / target.Height));
+        int width = (int)Math.Round(target.Width * scale) + outer.Width - frame.Width;
+        int height = (int)Math.Round(target.Height * scale) + outer.Height - frame.Height;
+        if (width < 180 || height < 100 || width > 2048 || height > 1328) return false;
+        return SetWindowPos(key.Handle, 0, 0, 0, width, height, 0x4016); // async, keep position, z-order and focus
+    }
+
     public static bool Move(nint hwnd, Point point) =>
         SetWindowPos(hwnd, 0, point.X, point.Y, 0, 0, 0x0015 | 0x4000); // no resize, activation, or z-order change
 }

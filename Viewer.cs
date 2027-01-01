@@ -4,7 +4,7 @@ using System.Drawing.Drawing2D;
 
 namespace WindowRelay;
 
-internal enum ActionCode { Move = 1, LeftDown, LeftUp, RightDown, RightUp, Wheel, Text, Key, Browser, MiddleDown, MiddleUp }
+internal enum ActionCode { Move = 1, LeftDown, LeftUp, RightDown, RightUp, Wheel, Text, Key, Browser, MiddleDown, MiddleUp, Resize }
 
 internal readonly record struct ActionData(ActionCode Code, int X = 0, int Y = 0, int Value = 0)
 {
@@ -78,6 +78,27 @@ internal sealed class Viewer : Form
     public string AppName { get; }
     internal (Edge Side, byte Height)? Arrival { get; init; }
     bool fitted;
+    System.Windows.Forms.Timer? resizeDelay;
+
+    // Resize the captured app only once the user has settled on a size.
+    // An Alt+Tab entry never moves or reshapes the original window.
+    protected override void OnClientSizeChanged(EventArgs e)
+    {
+        base.OnClientSizeChanged(e);
+        if (!control || !Visible || !fitted || viewport.IsEmpty || WindowState == FormWindowState.Minimized) return;
+        if (resizeDelay == null)
+        {
+            resizeDelay = new() { Interval = 180 };
+            resizeDelay.Tick += (_, _) =>
+            {
+                resizeDelay.Stop();
+                if (Visible && WindowState != FormWindowState.Minimized && !viewport.IsEmpty)
+                    send(new(ActionCode.Resize, ClientSize.Width, ClientSize.Height));
+            };
+        }
+        resizeDelay.Stop();
+        resizeDelay.Start();
+    }
     internal static Point Landing(Rectangle area, Size window, Edge edge, byte height)
     {
         int x = edge == Edge.Left ? area.Left : Math.Max(area.Left, area.Right - window.Width);
@@ -100,6 +121,7 @@ internal sealed class Viewer : Form
     internal void Rest()
     {
         if (IsDisposed) return;
+        resizeDelay?.Stop();
         if (WindowState != FormWindowState.Minimized) WindowState = FormWindowState.Minimized;
         StopVideo();
         image?.Dispose();
@@ -267,5 +289,5 @@ internal sealed class Viewer : Form
         if (control && (ModifierKeys & (Keys.Alt | Keys.Control)) == 0 && !char.IsControl(e.KeyChar))
             send(new ActionData(ActionCode.Text, Value: e.KeyChar));
     }
-    protected override void Dispose(bool disposing) { if (disposing) { StopVideo(); image?.Dispose(); } base.Dispose(disposing); }
+    protected override void Dispose(bool disposing) { if (disposing) { resizeDelay?.Dispose(); StopVideo(); image?.Dispose(); } base.Dispose(disposing); }
 }

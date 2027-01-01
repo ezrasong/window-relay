@@ -44,7 +44,8 @@ internal sealed partial class Relay
     Capture? capture;
     Guid tx, rx;
     Rectangle original;
-    bool parked, disposed;
+    bool parked, reshaped, disposed;
+    internal Viewer? ActiveViewer => viewer;
     long started, heartbeat;
     nint drag, ready;
     Point start;
@@ -184,7 +185,13 @@ internal sealed partial class Relay
                         if (p.Id == rx && viewer != null) ReturnViewer(false);
                         break;
                     case Kind.Input when source != null && p.Id == tx && control && started == 0:
-                        ActionData.Read(p.Data).Deliver(source);
+                        var action = ActionData.Read(p.Data);
+                        if (action.Code == ActionCode.Resize)
+                        {
+                            if (parked && serving == Guid.Empty)
+                                reshaped |= Windows.ResizeFrame(source, new Size(action.X, action.Y));
+                        }
+                        else action.Deliver(source);
                         break;
                 }
             }
@@ -302,9 +309,11 @@ internal sealed partial class Relay
             var place = original.Location;
             if (!Screen.AllScreens.Any(s => s.WorkingArea.IntersectsWith(original)))
                 place = Screen.PrimaryScreen!.WorkingArea.Location;
-            Windows.Move(key.Handle, place);
+            if (reshaped && !Windows.IsZoomed(key.Handle) && !Windows.IsIconic(key.Handle))
+                Windows.SetWindowPos(key.Handle, 0, place.X, place.Y, original.Width, original.Height, 0x4014);
+            else Windows.Move(key.Handle, place);
         }
-        parked = false; started = 0;
+        parked = reshaped = false; started = 0;
         capture?.Dispose(); capture = null;
         if (notify) _ = link.Send(Kind.End, old);
         status(message);

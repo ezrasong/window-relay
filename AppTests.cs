@@ -203,7 +203,7 @@ internal static class AppTests
         using var b = joining.Result;
         using var ui = new Control();
         ui.CreateControl();
-        var host = new Relay(ui, a, Edge.Right, [], false, true, s => log.Add("Host: " + s), enumerate: () => [key]);
+        var host = new Relay(ui, a, Edge.Right, [], key.App == "chrome", true, s => log.Add("Host: " + s), enumerate: () => [key]);
         bool fullscreen = false;
         string[] blocked = key.App == "charmap" ? ["CHARMAP.EXE"] : [];
         var join = new Relay(ui, b, Edge.Left, blocked, false, true, s => log.Add("Peer: " + s), receiveOnly: true, fullscreen: () => fullscreen);
@@ -311,12 +311,28 @@ internal static class AppTests
             if (!join.Viewing || !host.Sharing || Windows.Bounds(key.Handle).Location == original.Location)
                 throw new Exception("No visible handoff for " + key.App);
             log.Add("INFO  " + key.App + (join.HardwareViewing ? " Direct3D video" : " JPEG"));
-            if (key.App == "chrome") fullscreen = true;
+            if (key.App == "chrome")
+            {
+                var shown = join.ActiveViewer!;
+                if (shown.Bounds.Left != Screen.AllScreens.Min(m => m.WorkingArea.Left))
+                    throw new Exception("Dropped window missed its entry edge.");
+                log.Add("PASS  Dragged viewer opens on the facing edge");
+                var target = new Size(786, 508);
+                shown.ClientSize = target;
+                for (int i = 0; i < 60 && Windows.Frame(key.Handle).Size != target; i++) await Task.Delay(35);
+                if (Windows.Frame(key.Handle).Size != target)
+                    throw new Exception("Parked window resize failed: " + Windows.Frame(key.Handle));
+                await Task.Delay(400);
+                if (!host.Sharing || !join.Viewing) throw new Exception("Resize interrupted sharing.");
+                log.Add("PASS  Parked Chrome reflows after a viewer resize");
+                fullscreen = true;
+            }
             else if (key.App == "charmap") join.ReturnViewer();
             else b.Dispose(); // drop the link with a parked VS Code window
             for (int i = 0; i < 70 && (host.Sharing || Windows.Bounds(key.Handle).Location != original.Location); i++) await Task.Delay(60);
             if (host.Sharing || Windows.Bounds(key.Handle).Location != original.Location)
                 throw new Exception("Window failed to return after handoff.");
+            if (Windows.Bounds(key.Handle).Size != original.Size) throw new Exception("Original size not restored.");
             log.Add("PASS  " + key.App + " viewer with automatic restore on " +
                 (key.App switch { "chrome" => "simulated fullscreen", "charmap" => "return", _ => "link loss" }));
         }
